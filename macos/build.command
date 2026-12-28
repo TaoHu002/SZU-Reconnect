@@ -27,7 +27,7 @@ codesign --force --sign - --timestamp=none --identifier io.szunet.reconnect.serv
 codesign --force --sign - --timestamp=none "$app"
 codesign --verify --strict --deep --verbose=2 "$app"
 for file in "$out/MacOS/SZUReconnect" "$out/Helpers/SZUReconnectService"; do
-    lipo -verify_arch x86_64 arm64 "$file"
+    lipo "$file" -verify_arch x86_64 arm64
     "$file" --self-test
 done
 ditto -c -k --keepParent "$app" "$build/SZU-Reconnect-macOS-1.2.0-local.zip"

@@ -19,7 +19,7 @@ mounted="$mount/SZU Reconnect.app"
 codesign --verify --strict --deep --verbose=2 "$mounted"
 for binary in MacOS/SZUReconnect Helpers/SZUReconnectService; do
     file="$mounted/Contents/$binary"
-    lipo -verify_arch x86_64 arm64 "$file"
+    lipo "$file" -verify_arch x86_64 arm64
     cmp "$file" "$app/Contents/$binary"
     "$file" --self-test
 done
