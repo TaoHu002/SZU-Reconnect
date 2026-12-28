@@ -1,0 +1,10 @@
+/dist/
+*.exe
+*.pdb
+*.dat
+Private/
+status.txt
+adapter.txt
+*.log
+*.user
+.vs/

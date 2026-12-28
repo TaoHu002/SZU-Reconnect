@@ -1,0 +1,16 @@
+.vs/
+.DS_Store
+*.exe
+*.pdb
+*.log
+*.dat
+*.user
+*.zip
+*.app/
+.env*
+Private/
+status.txt
+status.json
+adapter.txt
+windows/dist/
+macos/build.*/
