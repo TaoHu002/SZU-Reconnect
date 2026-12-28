@@ -7,11 +7,19 @@
 | 系统 | 版本 | 文件 | 使用说明 |
 | --- | --- | --- | --- |
 | Windows 10 / 11 x64 | 1.4.1 | [下载 SZUReconnect.exe](https://github.com/TaoHu002/SZU-Reconnect/releases/download/v1.4.1/SZUReconnect.exe) | [安装、升级与卸载](windows/README.md) |
-| macOS 13+ | 1.2.0 源码测试版 | [下载 macOS 源码](https://github.com/TaoHu002/SZU-Reconnect/releases/download/v1.4.1/SZU-Reconnect-macOS-1.2.0-source.zip) | [在 Mac 上构建](macos/README.md) |
+| macOS 13+ (Apple 芯片 / Intel) | 1.2.0 测试版 | [下载 SZU-Reconnect-macOS-1.2.0.dmg](https://github.com/TaoHu002/SZU-Reconnect/releases/download/v1.4.1/SZU-Reconnect-macOS-1.2.0.dmg) | [安装与配置](macos/README.md) |
 
 [全部发布文件和 SHA-256 校验值](https://github.com/TaoHu002/SZU-Reconnect/releases/tag/v1.4.1) · [下载 Windows 离线界面预览](https://github.com/TaoHu002/SZU-Reconnect/releases/download/v1.4.1/SZU-Reconnect-Preview.html)
 
-Windows 版未做发布者签名。macOS 版目前只提供源码，尚未在 Mac 上完成安装和断网实测。两个版本的功能和重试策略有所不同。
+Windows 程序未做发布者签名。Mac 应用仅做本地签名，未经 Apple Developer ID 签名或公证，系统可能阻止打开。两个版本的功能和重试策略有所不同。
+
+## Mac 快速开始
+
+1. 下载 DMG，打开磁盘映像，将 **SZU Reconnect** 拖到 **Applications（应用程序）**。
+2. 推出磁盘映像，从“应用程序”启动。先选择有线网卡，点击“立即检测”。
+3. 确认认证页可访问后，再按需填写账号并选择“保存并启用”。若 macOS 无法验证开发者，请先核对来源和校验值，参阅 [Apple 的安全说明](https://support.apple.com/zh-cn/102445)。
+
+Mac 版已在 GitHub macOS 运行器完成双架构构建、磁盘映像挂载和离线自检，尚未验证在深大网络环境中的安装、钥匙串授权及断线恢复。
 
 ## Windows 快速开始
 
