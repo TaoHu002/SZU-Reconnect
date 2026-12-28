@@ -1,0 +1,32 @@
+name: Build and verify macOS DMG
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - 'macos/src/**'
+      - 'macos/tests/**'
+      - 'macos/assets/**'
+      - 'macos/*.command'
+      - 'macos/Info.plist'
+      - '.github/workflows/macos-dmg.yml'
+
+permissions:
+  contents: read
+
+jobs:
+  dmg:
+    runs-on: macos-15
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Build universal app, run offline tests and verify mounted image
+        run: bash macos/package-dmg.command
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: macos-dmg
+          path: macos/build.*/SZU-Reconnect-macOS-*.dmg
+          if-no-files-found: error
+          retention-days: 7
