@@ -1,6 +1,11 @@
 name: Build and verify macOS DMG
 on:
   workflow_dispatch:
+    inputs:
+      build_on_intel:
+        description: Start on Intel and verify on Apple silicon
+        type: boolean
+        default: false
   push:
     branches: [main]
     paths:
@@ -9,14 +14,13 @@ on:
       - 'macos/assets/**'
       - 'macos/*.command'
       - 'macos/Info.plist'
-      - '.github/workflows/macos-dmg.yml'
 
 permissions:
   contents: read
 
 jobs:
   dmg:
-    runs-on: macos-26
+    runs-on: ${{ inputs.build_on_intel && 'macos-15-intel' || 'macos-26' }}
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -31,9 +35,9 @@ jobs:
           if-no-files-found: error
           retention-days: 7
 
-  intel:
-    name: Verify same DMG on Intel
-    runs-on: macos-15-intel
+  verify:
+    name: Verify the same DMG on the other architecture
+    runs-on: ${{ inputs.build_on_intel && 'macos-26' || 'macos-15-intel' }}
     needs: dmg
     timeout-minutes: 10
     steps:
@@ -44,7 +48,7 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          test "$(uname -m)" = x86_64
+          test "$(uname -m)" = "${{ inputs.build_on_intel && 'arm64' || 'x86_64' }}"
           image="$(find . -name '*.dmg' -type f)"
           shasum -a 256 "$image"
           hdiutil verify "$image"
