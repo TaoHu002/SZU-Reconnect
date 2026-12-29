@@ -53,6 +53,39 @@ int main(void){
     memcpy(longBody+MaxBody,"\n200",4);
     assert(replyOK(longBody,MaxBody+4,200));
     assert(!replyOK(longBody,MaxBody+5,200));
-    puts("SRun, retry, address, portal and HTTP validation tests passed.");
+    assert(httpStatus((const uint8_t *)"html\n429",8)==429);
+    assert(!httpStatus((const uint8_t *)"x\n40x",5));
+    assert(!httpStatus(NULL,0));
+    assert(!httpStatus(longBody,MaxBody+5));
+    assert(transportCode(0,429)==44 && transportCode(28,403)==44);
+    assert(transportCode(0,401)==44 && transportCode(0,503)==45);
+    assert(transportCode(6,0)==45 && transportCode(28,0)==45);
+    assert(transportCode(60,0)==0 && transportCode(0,302)==0);
+    // Any single working site is sufficient. A portal response alone
+    // must never count as a successful recovery after submitting a login.
+    for(int a=-3;a<=1;a++)for(int b=-3;b<=1;b++){
+        if(!a||!b)continue;
+        int pass=a==1||b==1;
+        int failure=a==-2&&b==-2?40:a==-3||b==-3?41:42;
+        assert(wanCode(a,b,0)==(pass?(a==b?0:43):failure));
+        assert(wanCode(a,b,1)==(pass?1:failure));
+    }
+    const int delays[]={300,600,1200,2400,3600,3600,3600};
+    int stage=0;
+    for(int i=0;i<7;i++){
+        stage=nextStage(stage);
+        assert(delaySeconds(stage)==delays[i]);
+        for(int tries=0;tries<3;tries++){
+            assert(retryGate(tries,stage,100,100+delays[i]-1)==21);
+            assert(retryGate(tries,stage,100,100+delays[i])==0);
+            assert(retryGate(tries,stage,100,50)==21);
+        }
+    }
+    assert(retryGate(3,1,100,10000)==48);
+    assert(retryGate(0,6,100,10000)==48);
+    assert(retryGate(0,1,0,10000)==48);
+    assert(retryGate(0,1,INT64_MAX,10000)==48);
+    assert(nextCheck(3,0,100)==0 && nextCheck(0,0,0)==0);
+    puts("SRun, retry, IPv4, portal, HTTP, transport and dual WAN tests passed.");
     return 0;
 }

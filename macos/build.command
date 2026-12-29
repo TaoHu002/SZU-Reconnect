@@ -30,5 +30,6 @@ for file in "$out/MacOS/SZUReconnect" "$out/Helpers/SZUReconnectService"; do
     lipo "$file" -verify_arch x86_64 arm64
     "$file" --self-test
 done
-ditto -c -k --keepParent "$app" "$build/SZU-Reconnect-macOS-1.2.0-local.zip"
+version="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$out/Info.plist")"
+ditto -c -k --keepParent "$app" "$build/SZU-Reconnect-macOS-$version-local.zip"
 echo "构建完成，程序位于 $app"

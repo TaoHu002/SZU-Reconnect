@@ -1,4 +1,5 @@
 #include "srun.h"
+#include "checks.h"
 #include <stdio.h>
 #include <stdint.h>
 #include <string.h>
@@ -87,8 +88,5 @@ int login_fields(const char *user,const char *pass,const char *ip,const char *ac
     hex(check,out,20);return 1;
 }
 int retry_state(int attempts,long long last,long long now){
-    if(attempts<0||attempts>3||last<0||now<=0||(attempts==0)!=(last==0))return 48;
-    if(attempts==3)return 23;
-    if(attempts && (last>now || now-last<300))return 21;
-    return 0;
+    return retryGate(attempts,0,last,now);
 }

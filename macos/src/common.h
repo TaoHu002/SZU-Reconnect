@@ -13,7 +13,11 @@
 #include <stdlib.h>
 #include <string.h>
 #include <time.h>
+#include "checks.h"
 #ifdef BRIDGE
+@interface NSFileHandle (SZUFileDescriptor)
+-(int)fileDescriptor;
+@end
 @interface NSNumber (SZUStateTypes)
 -(const char *)objCType;
 @end
@@ -55,32 +59,85 @@ static inline NSDictionary *decode(NSData *data){
     id obj=[NSJSONSerialization JSONObjectWithData:data options:0 error:NULL];
     return [obj isKindOfClass:[NSDictionary class]] ? obj : nil;
 }
+// Classify only explicit API error fields. Never include this text in the
+// public status file. Credential and rate-limit messages take precedence.
+static inline int authResponse(NSDictionary *reply){
+    if(!reply)return 0;
+    NSString *why=F(@"%@ %@ %@ %@ %@ %@",GET(reply,@"error"),GET(reply,@"error_msg"),
+                   GET(reply,@"res"),GET(reply,@"ecode"),GET(reply,@"message"),GET(reply,@"suc_msg"));
+    NSString *patterns[]={
+        @"(?i)(密码|验证码|欠费|冻结|锁定|被锁|禁用|受限|过于频繁|频繁登录|次数过多|已达上限|用户不存在|password|captcha|locked|disabled|frozen|too many|rate.?limit|\\b429\\b|E2531|E2553)",
+        @"(?i)(服务繁忙|系统繁忙|服务不可用|连接超时|server busy|service unavailable|gateway timeout|timed? ?out)"
+    };
+    for(int i=0;i<2;i++){
+        NSRegularExpression *re=[NSRegularExpression regularExpressionWithPattern:patterns[i] options:0 error:NULL];
+        if([re firstMatchInString:why options:0 range:NSMakeRange(0,[why length])])return 44+i;
+    }
+    return 0;
+}
 static inline NSDictionary *state(void){
     return decode([NSData dataWithContentsOfFile:@STATUS]);
 }
-// A malformed or missing state cannot safely grant a new login attempt.
+// Missing or damaged retry records must never grant a new attempt.
+// Read old four-field records but reject any partially written extension.
+static inline BOOL integerField(NSDictionary *d, NSString *key){
+    id n=GET(d,key);
+    if(![n isKindOfClass:[NSNumber class]])return NO;
+    const char *t=[n objCType];
+    return t && *t && strchr("silq",t[0]) && !t[1];
+}
 static inline BOOL validState(NSDictionary *d){
-    NSString *keys[]={@"attempts",@"last",@"time",@"code"};
-    for(int i=0;i<4;i++){
-        id n=GET(d,keys[i]);
-        if(![n isKindOfClass:[NSNumber class]])return NO;
-        const char *t=[n objCType];
-        if(!t || !*t || !strchr("silq",t[0]) || t[1])return NO;
-    }
+    NSString *keys[]={@"attempts",@"last",@"time",@"code",@"stage",@"retryAt",
+                      @"healthy",@"a",@"b",@"hold"};
+    BOOL modern=NO;
+    for(int k=4;k<10;k++)if(GET(d,keys[k]))modern=YES;
+    for(int k=0;k<(modern?10:4);k++)if(!integerField(d,keys[k]))return NO;
     long long tries=VAL(d,@"attempts"),last=VAL(d,@"last"),stamp=VAL(d,@"time"),code=VAL(d,@"code");
-    if(stamp<=0||stamp>253402300799LL||tries<0||tries>3||last<0||last>253402300799LL ||
-       (tries==0)!=(last==0))return NO;
+    long long stage=VAL(d,@"stage"),healthy=VAL(d,@"healthy"),hold=VAL(d,@"hold");
+    long long a=VAL(d,@"a"),b=VAL(d,@"b");
+    if(stamp<=0||stamp>253402300799LL||tries<0||tries>3||stage<0||stage>5||
+       retryGate((int)tries,(int)stage,last,stamp)==48)return NO;
+    if(modern){
+        if(healthy<0||healthy>253402300799LL||a<CheckDNS||b<CheckDNS||a>1||b>1||
+           VAL(d,@"retryAt")!=nextCheck((int)tries,(int)stage,last)||
+           (hold!=0&&hold!=23&&hold!=44&&hold!=48)||(tries==3)!=(hold!=0))return NO;
+        if(code==0||code==1||code==40||code==41||code==42||code==43){
+            if(!a||!b||wanCode((int)a,(int)b,code==1)!=code)return NO;
+        }else if(a||b)return NO;
+    }
     switch(code){
-        case 0:case 1:case 9:return tries==0;
-        case 20:case 21:case 22:return tries>0;
-        case 23:case 48:return tries==3;
+        case 0:case 1:case 43:return tries==0&&stage==0&&(!modern||healthy==stamp)&&(modern||code!=43);
+        case 9:return modern?healthy==0:tries==0;
+        case 20:case 22:return tries>0;
+        case 21:return tries>0||stage>0;
+        case 23:case 48:return tries==3&&(!modern||hold==code);
+        case 44:return modern&&hold==44;
+        case 45:return modern&&stage>0;
+        case 40:case 41:case 42:return modern;
         case 10:case 12:case 13:case 14:case 24:return YES;
         default:return NO;
     }
 }
-static inline NSData *initialState(void){
-    return JSON((@{@"time":NUM(time(NULL)),@"code":NUM(9),@"attempts":NUM(0),@"last":NUM(0)}));
+static inline int holdReason(NSDictionary *prior){
+    if(VAL(prior,@"attempts")!=3)return 0;
+    if(GET(prior,@"hold"))return (int)VAL(prior,@"hold");
+    return VAL(prior,@"code")==48?48:23;
 }
+static inline NSDictionary *record(long long stamp,int code,int tries,long long last,
+                                    int stage,int hold,long long healthy,int a,int b){
+    return @{@"time":NUM(stamp),@"code":NUM(code),@"attempts":NUM(tries),@"last":NUM(last),
+        @"stage":NUM(stage),@"hold":NUM(hold),@"retryAt":NUM(nextCheck(tries,stage,last)),
+        @"healthy":NUM(healthy),@"a":NUM(a),@"b":NUM(b)};
+}
+static inline NSData *resetState(NSDictionary *prior,BOOL same){
+    // A moved interface or a fresh install has no WAN observation yet.
+    long long now=time(NULL);
+    if(!same)return JSON(record(now,9,0,0,0,0,0,0,0));
+    if(!validState(prior))return JSON(record(now,48,3,now,0,48,0,0,0));
+    return JSON(record(now,9,(int)VAL(prior,@"attempts"),VAL(prior,@"last"),
+                      (int)VAL(prior,@"stage"),holdReason(prior),0,0,0));
+}
+static inline NSData *initialState(void){return resetState(nil,NO);}
 NSArray *interfaces(void);
 NSString *address(NSString *nic);
 int checkNIC(NSString *nic);

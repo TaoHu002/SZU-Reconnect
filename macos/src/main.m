@@ -5,11 +5,11 @@ static NSColor *rgb(int col){
     return [NSColor colorWithSRGBRed:((col>>16)&255)/255.0 green:((col>>8)&255)/255.0
                                 blue:(col&255)/255.0 alpha:1];
 }
-static NSRect box(double x,double y,double w,double h){return NSMakeRect(x,584-y-h,w,h);}
+static NSRect box(double x,double y,double w,double h){return NSMakeRect(x,600-y-h,w,h);}
 static NSString *descriptionFor(long long code){
     switch(code){
-        case 0:return @"已在线";
-        case 1:return @"已重连";
+        case 0:return @"网络正常";
+        case 1:return @"已自动重连";
         case 9:return @"准备首次检查";
         case 10:return @"等待所选网卡连接";
         case 12:return @"无法确认认证状态";
@@ -17,11 +17,32 @@ static NSString *descriptionFor(long long code){
         case 14:return @"请查看深大认证页面";
         case 20:return @"正在重连";
         case 21:case 22:return @"等待重试";
-        case 23:return @"已暂停，请手动登录";
+        case 23:return @"自动登录已暂停";
         case 24:return @"无法读取系统钥匙串";
+        case 40:return @"外网连接超时";
+        case 41:return @"外网解析异常";
+        case 42:return @"外网响应异常";
+        case 43:return @"部分站点可用";
+        case 44:return @"需要手动确认";
+        case 45:return @"认证服务暂不可用";
         case 48:return @"状态异常，已暂停登录";
         default:return @"等待检查";
     }
+}
+static NSString *probeLabel(long long code){
+    switch(code){
+        case 1:return @"可达";
+        case -1:return @"异常";
+        case -2:return @"超时";
+        case -3:return @"DNS";
+        default:return @"未测";
+    }
+}
+static NSString *stamp(long long value){
+    struct tm local;char out[32];
+    time_t t=(time_t)value;
+    if(value>0 && localtime_r(&t,&local) && strftime(out,sizeof out,"%m-%d  %H:%M:%S",&local))return S(out);
+    return @"—";
 }
 #ifdef BRIDGE
 @interface Controller:NSObject
@@ -29,12 +50,13 @@ static NSString *descriptionFor(long long code){
 @interface Controller:NSObject <NSApplicationDelegate,NSWindowDelegate>
 #endif
 {
-    NSWindow *window;NSView *root;NSTextField *account,*hint,*status,*foot;
+    NSWindow *window;NSView *root;
+    NSTextField *account,*hint,*status,*foot,*portal,*external,*healthy,*advice,*indicator;
     NSSecureTextField *pass,*again;
     NSPopUpButton *cards;
     NSButton *save,*refresh,*remove,*detect;
     NSArray *available;NSString *pendingNIC,*pendingIP;
-    BOOL busy;
+    BOOL busy,preview;
 }
 @end
 
@@ -44,13 +66,31 @@ static NSString *descriptionFor(long long code){
     [v setFrame:box(x,y,w,h)];[v setFont:bold?[NSFont boldSystemFontOfSize:size]:[NSFont systemFontOfSize:size]];
     [v setTextColor:color==0x182342?[NSColor labelColor]:color==0x596984||color==0x65748e?[NSColor secondaryLabelColor]:rgb(color)];[v setLineBreakMode:4];[root addSubview:v];return v;
 }
+-(void)panel:(NSRect)frame fill:(NSColor *)fill line:(NSColor *)line radius:(double)radius{
+    NSBox *v=[[NSBox alloc] initWithFrame:frame];
+    [v setBoxType:NSBoxCustom];[v setTitlePosition:NSNoTitle];[v setBorderType:NSLineBorder];
+    [v setFillColor:fill];[v setBorderColor:line];[v setBorderWidth:1];[v setCornerRadius:radius];
+    [root addSubview:v];
+}
+-(void)symbol:(NSString *)symbol frame:(NSRect)frame color:(NSColor *)color{
+    NSImageView *v=[[NSImageView alloc] initWithFrame:frame];
+    [v setImage:[NSImage imageWithSystemSymbolName:symbol accessibilityDescription:nil]];
+    [v setImageScaling:NSImageScaleProportionallyUpOrDown];[v setContentTintColor:color];
+    [root addSubview:v];
+}
+-(NSTextField *)metric:(NSString *)name y:(int)y{
+    [self label:name x:44 y:y width:84 height:22 size:13 color:0xbdceed bold:NO];
+    NSTextField *v=[self label:@"—" x:130 y:y width:226 height:22 size:13 color:0xf5f8ff bold:YES];
+    [v setAlignment:NSTextAlignmentRight];[v setAccessibilityLabel:name];
+    return v;
+}
 -(NSButton *)button:(NSString *)s action:(SEL)action frame:(NSRect)r{
     NSButton *v=[NSButton buttonWithTitle:s target:self action:action];
     [v setBezelStyle:1];[v setFrame:r];[root addSubview:v];return v;
 }
 -(NSTextField *)field:(NSString *)title prompt:(NSString *)placeholder y:(int)y secure:(BOOL)secure{
-    [self label:title x:419 y:y width:320 height:21 size:14 color:0x182342 bold:YES];
-    NSRect r=box(421,y+25,394,36);
+    [self label:title x:448 y:y+8 width:98 height:22 size:14 color:0x182342 bold:NO];
+    NSRect r=box(540,y,311,34);
     NSTextField *v=secure?[[NSSecureTextField alloc] initWithFrame:r]:[[NSTextField alloc] initWithFrame:r];
     [v setControlSize:3];[v setFont:[NSFont systemFontOfSize:15]];
     [v setPlaceholderString:placeholder];[v setBezelStyle:1];
@@ -74,43 +114,76 @@ static NSString *descriptionFor(long long code){
     [edit addItemWithTitle:@"粘贴" action:@selector(paste:) keyEquivalent:@"v"];
     [edit addItemWithTitle:@"全选" action:@selector(selectAll:) keyEquivalent:@"a"];
     [[NSApplication sharedApplication] setMainMenu:bar];
-    window=[[NSWindow alloc] initWithContentRect:NSMakeRect(0,0,858,584)
-        styleMask:7 backing:2 defer:NO];
+    [self buildWindow];
+    [self refresh:nil];[self update:nil];
+    [NSTimer scheduledTimerWithTimeInterval:1 target:self selector:@selector(update:) userInfo:nil repeats:YES];
+    [window center];[window makeKeyAndOrderFront:nil];
+    [[NSApplication sharedApplication] activateIgnoringOtherApps:YES];
+}
+-(void)buildWindow{
+    window=[[NSWindow alloc] initWithContentRect:NSMakeRect(0,0,900,600)
+        styleMask:NSWindowStyleMaskTitled|NSWindowStyleMaskClosable|NSWindowStyleMaskMiniaturizable backing:NSBackingStoreBuffered defer:NO];
     [window setTitle:@"SZU Reconnect"];[window setReleasedWhenClosed:NO];[window setDelegate:self];
     [window setBackgroundColor:[NSColor windowBackgroundColor]];root=[window contentView];
-    NSImageView *scene=[[NSImageView alloc] initWithFrame:box(0,0,389,584)];
+    NSImageView *scene=[[NSImageView alloc] initWithFrame:box(0,0,400,600)];
     [scene setImageScaling:1];
     NSString *path=[[NSBundle mainBundle] pathForResource:@"campus-night" ofType:@"png"];
     if(path)[scene setImage:[[NSImage alloc] initWithContentsOfFile:path]];
     [root addSubview:scene];
-    [self label:@"✦  SZU Reconnect" x:31 y:30 width:325 height:32 size:20 color:0xffffff bold:YES];
-    [self label:@"校园网自动重连" x:31 y:91 width:330 height:44 size:29 color:0xffffff bold:YES];
-    [self label:@"开机自动检查，掉线后重新认证。" x:32 y:141 width:332 height:27 size:15 color:0xe2eaff bold:NO];
-    [self label:@"连接设置" x:419 y:26 width:152 height:38 size:25 color:0x182342 bold:YES];
-    status=[self label:@"" x:576 y:32 width:242 height:25 size:14 color:0x3456cf bold:YES];
-    [status setAlignment:2];[status setAccessibilityLabel:@"后台校园网认证状态"];
-    [self label:@"深圳大学   /   教学办公区有线网络   ·   net.szu.edu.cn" x:419 y:65 width:410 height:24 size:14 color:0x596984 bold:NO];
-    [self label:@"网络接口" x:419 y:100 width:220 height:22 size:14 color:0x182342 bold:YES];
-    cards=[[NSPopUpButton alloc] initWithFrame:box(416,124,338,37) pullsDown:NO];
-    [cards setAccessibilityLabel:@"校园网以太网接口"];[cards setControlSize:3];[cards setFont:[NSFont systemFontOfSize:14]];[root addSubview:cards];
-    refresh=[self button:@"刷新" action:@selector(refresh:) frame:box(753,124,68,36)];
-    account=[self field:@"校园网账号" prompt:@"请输入校园网账号" y:178 secure:NO];
-    pass=(NSSecureTextField *)[self field:@"校园网密码" prompt:@"请输入校园网密码" y:256 secure:YES];
-    again=(NSSecureTextField *)[self field:@"确认密码" prompt:@"请再次输入密码" y:334 secure:YES];
-    hint=[self label:@"" x:419 y:409 width:416 height:42 size:13 color:0x596984 bold:NO];
-    [hint setLineBreakMode:0];[hint setMaximumNumberOfLines:2];
-    detect=[self button:@"立即检测" action:@selector(inspect:) frame:box(415,455,143,46)];
-    [detect setControlSize:3];[detect setToolTip:@"只读检测校园认证和两个外网站点，无需账号密码。快捷键 ⌘D"];
-    save=[self button:@"保存并启用" action:@selector(save:) frame:box(564,455,257,46)];
-    [save setControlSize:3];[save setBezelColor:rgb(0x3458df)];[save setKeyEquivalent:@"\r"];
+    // The illustration always has a dark sky. Controls on the right use
+    // semantic colors so they remain legible in both system appearances.
+    [self symbol:@"wave.3.right.circle.fill" frame:box(29,29,25,25) color:rgb(0x9de6ff)];
+    [self label:@"SZU Reconnect" x:62 y:30 width:213 height:27 size:18 color:0xffffff bold:YES];
+    [self label:@"v1.5.0" x:320 y:34 width:62 height:18 size:13 color:0xc2d5ff bold:YES];
+    [self label:@"校园网自动重连" x:28 y:79 width:345 height:47 size:32 color:0xffffff bold:YES];
+    [self label:@"深圳大学   /   教学办公区有线网络" x:30 y:132 width:345 height:24 size:15 color:0xd6e4ff bold:NO];
+
+    [self panel:box(22,326,356,252) fill:[rgb(0x0c1737) colorWithAlphaComponent:0.91]
+            line:[rgb(0xccddff) colorWithAlphaComponent:0.29] radius:19];
+    [self label:@"后台状态" x:44 y:345 width:83 height:23 size:13 color:0xc4d6fb bold:YES];
+    foot=[self label:@"" x:129 y:345 width:227 height:23 size:13 color:0xc4d6fb bold:NO];
+    [foot setAlignment:NSTextAlignmentRight];
+    indicator=[self label:@"●" x:43 y:378 width:22 height:26 size:18 color:0x9de6ff bold:YES];
+    status=[self label:@"" x:67 y:373 width:295 height:34 size:21 color:0xffffff bold:YES];
+    [status setAccessibilityLabel:@"后台最新状态"];
+    portal=[self metric:@"校园认证" y:420];
+    external=[self metric:@"外网探测" y:449];
+    healthy=[self metric:@"最近正常" y:478];
+    [self panel:box(44,508,312,1) fill:rgb(0x37466c) line:rgb(0x37466c) radius:0];
+    advice=[self label:@"" x:44 y:523 width:312 height:43 size:13 color:0xd0e0ff bold:NO];
+    [advice setLineBreakMode:NSLineBreakByWordWrapping];[advice setMaximumNumberOfLines:2];
+
+    [self label:@"连接设置" x:430 y:25 width:235 height:38 size:26 color:0x182342 bold:YES];
+    [self label:@"net.szu.edu.cn   ·   非官方工具" x:432 y:66 width:414 height:22 size:13 color:0x596984 bold:NO];
+    detect=[self button:@"立即检测" action:@selector(inspect:) frame:box(746,27,128,46)];
+    [detect setControlSize:NSControlSizeLarge];
+    [detect setToolTip:@"只读检测校园认证和两个外网站点，无需账号密码。快捷键 ⌘D"];
+
+    NSColor *accent=[NSColor controlAccentColor];
+    [self symbol:@"network" frame:box(432,104,18,18) color:accent];
+    [self label:@"网络接口" x:458 y:103 width:250 height:23 size:15 color:0x182342 bold:YES];
+    cards=[[NSPopUpButton alloc] initWithFrame:box(427,132,353,43) pullsDown:NO];
+    [cards setAccessibilityLabel:@"校园网以太网接口"];[cards setControlSize:NSControlSizeLarge];
+    [cards setFont:[NSFont systemFontOfSize:14]];[root addSubview:cards];
+    refresh=[self button:@"刷新" action:@selector(refresh:) frame:box(782,132,91,43)];
+    [refresh setControlSize:NSControlSizeLarge];[refresh setToolTip:@"重新获取本机网络接口。快捷键 ⌘R"];
+    [self symbol:@"lock.shield" frame:box(432,194,18,18) color:accent];
+    [self label:@"认证信息" x:458 y:193 width:125 height:23 size:15 color:0x182342 bold:YES];
+    NSTextField *note=[self label:@"仅保存至本机系统钥匙串" x:599 y:196 width:268 height:23 size:13 color:0x596984 bold:NO];
+    [note setAlignment:NSTextAlignmentRight];
+    [self panel:box(430,226,440,172) fill:[NSColor controlBackgroundColor] line:[NSColor separatorColor] radius:14];
+    account=[self field:@"校园网账号" prompt:@"输入校园网账号" y:243 secure:NO];
+    pass=(NSSecureTextField *)[self field:@"校园网密码" prompt:@"输入校园网密码" y:295 secure:YES];
+    again=(NSSecureTextField *)[self field:@"确认密码" prompt:@"再次输入密码" y:347 secure:YES];
+    hint=[self label:@"" x:432 y:415 width:435 height:42 size:13 color:0x596984 bold:NO];
+    [hint setLineBreakMode:NSLineBreakByWordWrapping];[hint setMaximumNumberOfLines:2];
+    save=[self button:@"保存并启用" action:@selector(save:) frame:box(426,464,448,49)];
+    [save setControlSize:NSControlSizeLarge];[save setBezelColor:rgb(0x3458df)];[save setKeyEquivalent:@"\r"];
     [save setFont:[NSFont boldSystemFontOfSize:16]];
-    foot=[self label:@"" x:419 y:524 width:255 height:26 size:13 color:0x65748e bold:NO];
-    remove=[self button:@"卸载并删除凭据" action:@selector(remove:) frame:box(672,514,154,36)];
-    [refresh setToolTip:@"重新获取本机网络接口。快捷键 ⌘R"];
-    [self refresh:nil];[self update:nil];
-    [NSTimer scheduledTimerWithTimeInterval:2 target:self selector:@selector(update:) userInfo:nil repeats:YES];
-    [window center];[window makeKeyAndOrderFront:nil];
-    [[NSApplication sharedApplication] activateIgnoringOtherApps:YES];
+    [self symbol:@"clock.arrow.circlepath" frame:box(432,546,17,17) color:[NSColor secondaryLabelColor]];
+    [self label:@"启用后，关闭窗口仍会检查" x:456 y:545 width:239 height:22 size:13 color:0x65748e bold:NO];
+    remove=[self button:@"卸载并删除凭据" action:@selector(remove:) frame:box(713,535,160,37)];
+    [window setInitialFirstResponder:cards];
 }
 -(BOOL)applicationShouldTerminateAfterLastWindowClosed:(NSApplication *)sender{return YES;}
 -(BOOL)windowShouldClose:(id)sender{return !busy;}
@@ -120,27 +193,112 @@ static NSString *descriptionFor(long long code){
 -(void)message:(NSString *)s error:(BOOL)error{
     [hint setStringValue:s];[hint setTextColor:error?[NSColor systemRedColor]:[NSColor secondaryLabelColor]];
 }
--(void)update:(id)sender{
-    BOOL installed=access(PLIST,F_OK)==0;
-    [remove setHidden:!installed];
-    NSDictionary *d=installed?state():nil;
-    if(!validState(d)){
-        [status setStringValue:installed?@"无法读取检查状态":@"未启用"];[status setTextColor:[NSColor secondaryLabelColor]];
-        [foot setStringValue:@"macOS  1.2.0   ·   非官方工具"];return;
+-(void)renderRecord:(NSDictionary *)d installed:(BOOL)installed remnants:(BOOL)remnants now:(long long)now{
+    [remove setHidden:!remnants];
+    [remove setTitle:installed?@"卸载并删除凭据":@"清理残留配置"];
+    [foot setStringValue:@""];
+    [portal setStringValue:@"—"];[external setStringValue:@"—"];[healthy setStringValue:@"—"];
+    [indicator setTextColor:rgb(0xffce79)];
+    if(!installed){
+        [status setStringValue:remnants?@"检测到残留配置":@"尚未启用"];
+        [advice setStringValue:remnants?@"可清理残留的后台文件与钥匙串项目。":
+            @"先选择网卡并点击“立即检测”。确认网络后，可保存凭据启用开机检查。"];
+        if(!remnants)[indicator setTextColor:rgb(0xb6ccff)];
+        return;
     }
-    long long code=VAL(d,@"code");time_t t=(time_t)VAL(d,@"time");BOOL stale=time(NULL)-t>180||t-time(NULL)>60;
-    BOOL paused=VAL(d,@"attempts")>=3 && code!=20;
-    NSString *label=stale?(t>time(NULL)?@"请核对系统时间":@"检查状态已过期"):
-        paused&&code!=48?descriptionFor(23):descriptionFor(code);
-    [status setStringValue:label];
-    [status setTextColor:!stale&&(code==0||code==1)?[NSColor systemGreenColor]:
-        paused||code==24?[NSColor systemRedColor]:[NSColor systemOrangeColor]];
-    struct tm local;char date[48]="";
-    if(localtime_r(&t,&local))strftime(date,sizeof date,"%m-%d %H:%M:%S",&local);
-    [foot setStringValue:F(@"上次检查  %s",date)];
+    if(!validState(d)){
+        [status setStringValue:@"无法读取检查状态"];
+        [advice setStringValue:@"请稍等一轮检查。若仍无记录，请检查后台项目权限和安装目录。"];return;
+    }
+    long long time=VAL(d,@"time"),code=VAL(d,@"code");
+    [foot setStringValue:F(@"%@  %@",code==9?@"配置":@"检查",stamp(time))];
+    if(now-time>180||time-now>60||VAL(d,@"last")-now>60){
+        BOOL future=time>now||VAL(d,@"last")-now>60;
+        [status setStringValue:future?@"系统时间异常":@"检查记录已过期"];
+        [advice setStringValue:future?@"记录时间晚于当前时间，请核对系统时钟。":
+            @"已超过 3 分钟未更新。唤醒后请稍等，再检查系统后台项目权限。"];return;
+    }
+    BOOL legacy=GET(d,@"stage")==nil;
+    long long tries=VAL(d,@"attempts"),hold=holdReason(d);
+    long long wait=VAL(d,@"retryAt")-now;
+    long long a=VAL(d,@"a"),b=VAL(d,@"b");
+    BOOL online=code==0||code==1||(code>=40&&code<=43);
+    NSString *title=descriptionFor(code);
+    NSString *tip=@"先点击“立即检测”，确认网卡、认证页面和外网站点的响应。";
+    [portal setStringValue:online?@"在线":code==10?@"网卡未连接":code==9?@"等待检查":code==20?@"正在提交":@"未确认"];
+    if(a||b)[external setStringValue:F(@"华为 %@   ·   Apple %@",probeLabel(a),probeLabel(b))];
+    [healthy setStringValue:stamp(VAL(d,@"healthy"))];
+    switch(code){
+        case 0:case 1:
+            [indicator setTextColor:rgb(0x67efc5)];
+            tip=@"后台会继续检查。若远程连接仍有问题，请核对远程软件和 VPN。";break;
+        case 9:tip=@"正在等待后台首次检查。保存成功后，账号和密码输入框会清空。";break;
+        case 10:tip=@"请检查网线、转接器和 IPv4 地址。换网卡后需重新保存。";break;
+        case 20:tip=@"正在等待认证响应，请勿重复提交。";break;
+        case 24:tip=@"请检查系统钥匙串权限。更换版本后，可能需要原版本移除旧配置。";break;
+        case 40:case 42:tip=@"校园认证仍在线。请核对 VPN、代理或校园网出口，程序不会主动注销。";break;
+        case 41:tip=@"请检查 DNS 设置、VPN 和校园网出口。程序不会主动注销。";break;
+        case 43:tip=@"至少一个外网站点可达。建议稍后再次检测，无需重复登录。";break;
+    }
+    if(legacy){
+        if(online)title=@"校园网已认证";
+        [indicator setTextColor:rgb(0xb6ccff)];
+        tip=@"旧版后台未检测外网。如需更新后台，请重新配置。";
+    }
+    if(hold&&code!=20){
+        [indicator setTextColor:rgb(0xff999c)];
+        title=descriptionFor(hold);
+        tip=hold==44?@"请到认证页处理账号限制或验证提示。待认证和外网恢复后继续检查。":
+            @"请先到认证页手动登录，等待后台确认恢复。若密码有误，请重新保存。";
+    }else if(!legacy&&code!=20&&wait>0){
+        NSString *why=VAL(d,@"stage")?@"临时故障":F(@"未确认 %lld / 3 次",tries);
+        tip=F(@"%@   ·   最早 %02lld:%02lld 后可重试\n后台仍会检查网络，恢复后自动更新。",why,wait/60,wait%60);
+    }else if(code==21||code==22||code==45){
+        tip=@"后台将再次核对校园网状态。请保持网线连接，无需重新输入密码。";
+    }
+    [status setStringValue:title];[advice setStringValue:tip];
+}
+-(void)update:(id)sender{
+    if(preview)return;
+    BOOL installed=access(PLIST,F_OK)==0;
+    BOOL remnants=installed||access(BASE,F_OK)==0;
+    [self renderRecord:installed?state():nil installed:installed remnants:remnants now:time(NULL)];
+}
+-(BOOL)writePreview:(NSString *)path{
+    // Offline CI snapshot. Do not launch a run loop, load a status file,
+    // enumerate interfaces, attach timers, inspect network or install a job.
+    preview=YES;
+    [self buildWindow];[window setAppearance:[NSAppearance appearanceNamed:NSAppearanceNameAqua]];
+    [cards addItemWithTitle:@"en5    ·    192.0.2.16"];
+    [self message:@"此处展示模拟数据。可先检测所选网卡，无需输入账号密码。" error:NO];
+    long long now=time(NULL);
+    NSDictionary *sample=record(now,1,0,0,0,0,now,1,1);
+    if(!validState(sample))return NO;
+    // Exercise transitions on the same controls to catch old metrics
+    // remaining visible during an outage, a stale check or a partial uninstall.
+    [self renderRecord:sample installed:YES remnants:YES now:now];
+    if(!EQ([status stringValue],@"已自动重连"))return NO;
+    [self renderRecord:sample installed:YES remnants:YES now:now+181];
+    if(!EQ([status stringValue],@"检查记录已过期")||!EQ([external stringValue],@"—"))return NO;
+    NSDictionary *timeout=record(now,40,0,0,0,0,now-60,-2,-2);
+    [self renderRecord:timeout installed:YES remnants:YES now:now];
+    if(!EQ([portal stringValue],@"在线")||!EQ([status stringValue],@"外网连接超时"))return NO;
+    NSDictionary *cooldown=record(now,45,0,now,1,0,0,0,0);
+    [self renderRecord:cooldown installed:YES remnants:YES now:now+15];
+    if(![[advice stringValue] containsString:@"04:45"])return NO;
+    [self renderRecord:nil installed:NO remnants:YES now:now];
+    if(!EQ([status stringValue],@"检测到残留配置"))return NO;
+    [self renderRecord:sample installed:YES remnants:YES now:now];
+    [window displayIfNeeded];[root layoutSubtreeIfNeeded];
+    NSRect area=[root bounds];
+    NSBitmapImageRep *rep=[root bitmapImageRepForCachingDisplayInRect:area];
+    if(!rep)return NO;
+    [root cacheDisplayInRect:area toBitmapImageRep:rep];
+    NSData *png=[rep representationUsingType:NSBitmapImageFileTypePNG properties:@{}];
+    return [png writeToFile:path atomically:YES];
 }
 -(void)refresh:(id)sender{
-    if(busy)return;
+    if(busy||preview)return;
     long idx=[cards indexOfSelectedItem];
     NSString *prior=idx>=0&&(unsigned long)idx<[available count]?textval([available objectAtIndex:idx],@"nic"):nil;
     available=interfaces();[cards removeAllItems];[detect setEnabled:[available count]>0];
@@ -152,10 +310,14 @@ static NSString *descriptionFor(long long code){
     }
     if([available count]){
         if(!prior&&[available count]==1)selected=0;
+        if(selected<0){
+            [cards addItemWithTitle:@"请选择有线网卡…"];
+            selected=(long)[available count];
+        }
         [cards selectItemAtIndex:selected];
         [save setEnabled:YES];
         [self message:prior&&selected<0?@"之前的网卡已断开。请重新选择校园网对应的以太网接口。":
-            @"请核对以太网接口，列表可能包含 Wi-Fi。可先检测，无需输入密码。凭据仅保存在系统钥匙串。" error:prior&&selected<0];
+            @"请选择有线网卡，列表中可能包含 Wi-Fi。只查看状态或检测网络时，无需重新输入密码。" error:prior&&selected<0];
     }else{
         [save setEnabled:NO];[cards addItemWithTitle:@"没有可用的网卡"];
         [self message:@"请接好校园网网线，等待网卡获取地址后点击“刷新”。" error:YES];
@@ -184,7 +346,7 @@ static NSString *descriptionFor(long long code){
     return YES;
 }
 -(void)inspect:(id)sender{
-    if(busy||![available count]||![self choose])return;
+    if(busy||preview||![available count]||![self choose])return;
     [self setBusy:YES];[save setTitle:@"保存并启用"];[detect setTitle:@"检测中…"];
     [self message:@"只读检查校园认证和两个外网站点，不使用登录信息。" error:NO];
     NSDictionary *selection=@{@"nic":pendingNIC,@"ip":pendingIP};
@@ -204,14 +366,13 @@ static NSString *descriptionFor(long long code){
     [dialog runModal];[self setBusy:NO];
 }
 -(void)save:(id)sender{
-    if(busy||![available count])return;
+    if(busy||preview||![available count]||![self choose])return;
     NSString *u=[[account stringValue] stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceAndNewlineCharacterSet]];
     NSString *pw=[pass stringValue];
     if(!boundedText(u)||!boundedText(pw)){
         [self message:@"请检查账号和密码是否为空或过长。" error:YES];return;
     }
     if(!EQ(pw,[again stringValue])){[self message:@"两次密码不一致，请重新确认。" error:YES];return;}
-    if(![self choose])return;
     [account setStringValue:u];
     [self setBusy:YES];[self message:@"正在通过所选接口检查深大认证页…" error:NO];
     [NSThread detachNewThreadSelector:@selector(check:) toTarget:self withObject:pendingNIC];
@@ -230,17 +391,17 @@ static NSString *descriptionFor(long long code){
     [self message:@"请在系统弹窗中授权安装开机检查任务。" error:NO];
     NSDictionary *d=@{@"user":[account stringValue],@"password":[pass stringValue],@"nic":pendingNIC,@"ip":pendingIP};
     BOOL ok=admin(NO,JSON(d));[self setBusy:NO];
-    if(ok){[self clear];[self message:n==0?@"已启用。当前已在线，新密码需等到下次认证时验证。":@"后台任务已启用。可关闭窗口，稍后查看连接状态。" error:NO];}
+    if(ok){[self clear];[self message:n==0?@"当前已在线，保存的密码要到下次认证时才能验证。请查看左侧后台状态。":@"后台任务已启用。可关闭窗口，稍后查看连接状态。" error:NO];}
     else [self message:@"未完成安装。请检查管理员授权和系统提示。" error:YES];
     [self update:nil];
 }
 -(void)remove:(id)sender{
-    if(busy)return;
+    if(busy||preview)return;
     NSAlert *a=[NSAlert new];[a setMessageText:@"停止自动重连并删除本机凭据？"];
-    [a setInformativeText:@"将移除启动任务和本工具添加的系统钥匙串项目。当前网络不会被主动断开。"];
+    [a setInformativeText:@"此操作对整台 Mac 生效。启动任务、检查记录和本工具的系统钥匙串项目将被删除。不会主动注销当前网络。"];
     [a addButtonWithTitle:@"取消"];[a addButtonWithTitle:@"卸载"];
     if([a runModal]!=1001)return;
-    [self setBusy:YES];BOOL ok=admin(YES,nil);[self setBusy:NO];
+    [self setBusy:YES];[save setTitle:@"正在移除…"];BOOL ok=admin(YES,nil);[self setBusy:NO];
     if(ok)[self clear];
     [self message:ok?@"已卸载后台任务并删除凭据。":@"未完成卸载，请检查系统提示。" error:!ok];[self update:nil];
 }
@@ -250,10 +411,17 @@ int main(int argc,char **argv){
         signal(SIGPIPE,SIG_IGN);
         if(argc==2 && !strcmp(argv[1],"--self-test")){
             NSDictionary *d=decode(JSON((@{@"check":@"ok"})));
-            if(!EQ(textval(d,@"check"),@"ok")||!interfaces()||![NSColor labelColor])return 1;
+            if(!EQ(textval(d,@"check"),@"ok")||![NSColor labelColor])return 1;
+            for(int c=40;c<=45;c++)if(EQ(descriptionFor(c),@"等待检查"))return 3;
+            if(!EQ(probeLabel(-2),@"超时")||!EQ(probeLabel(1),@"可达"))return 4;
             NSString *path=[[NSBundle mainBundle] pathForResource:@"campus-night" ofType:@"png"];
             if(!path||![[NSImage alloc] initWithContentsOfFile:path])return 2;
             puts("SZU Reconnect: framework and resource checks passed.");return 0;
+        }
+        if(argc==3 && !strcmp(argv[1],"--preview")){
+            if(geteuid()==0)return 77;
+            [[NSApplication sharedApplication] setActivationPolicy:1];
+            return [[Controller new] writePreview:S(argv[2])]?0:1;
         }
         if(argc==3 && !strcmp(argv[1],"--probe"))return checkNIC(S(argv[2]));
         if(argc>1 && !strncmp(argv[1],"--",2))return 64;

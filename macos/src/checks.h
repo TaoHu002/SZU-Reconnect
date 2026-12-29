@@ -28,3 +28,48 @@ static inline int replyOK(const uint8_t *p,size_t n,int expected){
     if(expected==204)return n==Trailer && !memcmp(p,"\n204",Trailer);
     return expected==200 && n>Trailer && !memcmp(p+n-Trailer,"\n200",Trailer);
 }
+
+enum { CheckDNS=-3, CheckTimeout=-2, CheckRejected=-1, CheckSkipped=0, CheckPassed=1 };
+
+static inline int wanCode(int a,int b,int afterLogin){
+    if(a==CheckPassed || b==CheckPassed){
+        if(afterLogin)return 1;
+        return a==CheckPassed && b==CheckPassed ? 0 : 43;
+    }
+    if(a==CheckTimeout && b==CheckTimeout)return 40;
+    if(a==CheckDNS || b==CheckDNS)return 41;
+    return 42;
+}
+static inline int httpStatus(const uint8_t *p,size_t n){
+    if(!p || n<Trailer || n>MaxBody+Trailer || p[n-4]!='\n')return 0;
+    int v=0;
+    for(size_t i=n-3;i<n;i++){
+        if(p[i]<'0'||p[i]>'9')return 0;
+        v=v*10+p[i]-'0';
+    }
+    return v;
+}
+// 429 is an explicit stop on the authentication host only. Do not infer
+// congestion from an arbitrary login refusal or an invalid TLS certificate.
+static inline int transportCode(int exitCode,int status){
+    if(status==429 || status==401 || status==403)return 44;
+    if(status==408 || (status>=500 && status<=599) ||
+       exitCode==6||exitCode==7||exitCode==28||exitCode==52||
+       exitCode==55||exitCode==56)return 45;
+    return 0;
+}
+static inline int nextStage(int stage){return stage>=5 ? 5 : stage+1;}
+static inline int delaySeconds(int stage){
+    const int delay[]={300,300,600,1200,2400,3600};
+    return stage>=0 && stage<=5 ? delay[stage] : 0;
+}
+static inline long long nextCheck(int attempts,int stage,long long last){
+    if(attempts==3 || (!attempts&&!stage))return 0;
+    return last+delaySeconds(stage);
+}
+static inline int retryGate(int attempts,int stage,long long last,long long now){
+    if(attempts<0||attempts>3||stage<0||stage>5||last<0||last>253402300799LL||now<=0||
+       (attempts==3&&stage)||(!attempts&&!stage)!=(last==0))return 48;
+    if(attempts==3)return 23;
+    return now<nextCheck(attempts,stage,last)?21:0;
+}

@@ -47,13 +47,13 @@ NSDictionary *secrets(void){
 static int launch(const char *action){
     pid_t pid;int status;
     char *const args[]={"/bin/launchctl",(char *)action,"system",PLIST,NULL};
-    char *const probe[]={"/bin/launchctl","print","system/" LABEL,NULL};
+    char *const target[]={"/bin/launchctl",(char *)action,"system/" LABEL,NULL};
     char *const env[]={"PATH=/usr/bin:/bin:/usr/sbin:/sbin",NULL};
     posix_spawn_file_actions_t io;
     if(posix_spawn_file_actions_init(&io))return -1;
     int rc=posix_spawn_file_actions_addopen(&io,STDOUT_FILENO,"/dev/null",O_WRONLY,0);
     if(!rc)rc=posix_spawn_file_actions_addopen(&io,STDERR_FILENO,"/dev/null",O_WRONLY,0);
-    if(!rc)rc=posix_spawn(&pid,args[0],&io,NULL,!strcmp(action,"print")?probe:args,env);
+    if(!rc)rc=posix_spawn(&pid,args[0],&io,NULL,!strcmp(action,"bootstrap")?args:target,env);
     posix_spawn_file_actions_destroy(&io);
     if(rc)return -1;
     while(waitpid(pid,&status,0)<0)if(errno!=EINTR)return -1;
@@ -61,10 +61,12 @@ static int launch(const char *action){
 }
 // Only known "no service" results count as unloaded. Unknown errors abort
 // the operation before replacing or removing any active task files.
-static int stopJob(void){
+static int stopJob(BOOL removing){
     int result=launch("print");
     if(result==ESRCH||result==113)return 0;
-    if(result!=0||access(PLIST,F_OK)||access(TOOL,F_OK)||launch("bootout"))return -1;
+    // A partial uninstall may leave a loaded job without its plist. Address
+    // that job by its exact label. An upgrade needs rollback files first.
+    if(result!=0||(!removing&&(access(PLIST,F_OK)||access(TOOL,F_OK)))||launch("bootout"))return -1;
     return 1;
 }
 static BOOL safeDir(void){
@@ -122,15 +124,10 @@ static int configure(const char *socketPath){
     NSData *oldStatus=[NSData dataWithContentsOfFile:@STATUS];
     if((!oldPlist&&!access(PLIST,F_OK))||(!oldNIC&&!access(NETFILE,F_OK))||
        (!oldStatus&&!access(STATUS,F_OK)))return 14;
-    NSData *nextStatus=initialState();
     NSDictionary *previous=decode(oldCred);
-    if(oldCred && EQ(textval(previous,@"user"),user) && EQ(textval(previous,@"password"),pw)){
-        // Saving the same credentials must not bypass a previous cooldown.
-        NSDictionary *prior=decode(oldStatus);
-        if(validState(prior))nextStatus=oldStatus;
-        else nextStatus=JSON((@{@"time":NUM(time(NULL)),@"code":NUM(48),
-                               @"attempts":NUM(3),@"last":NUM(time(NULL))}));
-    }
+    BOOL same=oldCred && EQ(textval(previous,@"user"),user) && EQ(textval(previous,@"password"),pw);
+    NSData *nextStatus=resetState(decode(oldStatus),same);
+    if(!validState(decode(nextStatus)))return 14;
     int code=13;
     if(!item(NO,v,NULL)){
         NSDictionary *readback=secrets();
@@ -151,19 +148,24 @@ static int configure(const char *socketPath){
 static int setup(const char *socketPath){
     if(mkdir(BASE,0755) && errno!=EEXIST)return 20;
     if(!safeDir()||!safeFiles())return 20;
-    chmod(BASE,0755);
+    if(chmod(BASE,0755))return 20;
     int lock=open(BASE "/.lock",O_CREAT|O_NOFOLLOW|O_RDWR|O_CLOEXEC,0600);
     if(lock<0||flock(lock,LOCK_EX|LOCK_NB))return 21;
     char me[PATH_MAX];uint32_t cap=sizeof me;
     if(_NSGetExecutablePath(me,&cap))return 22;
     NSData *binary=[NSData dataWithContentsOfFile:S(me)];
-    if(!binary || [binary length]<4096 || !put(TOOL ".new",binary,0700))return 22;
+    if(!binary || [binary length]<4096)return 22;
     BOOL old=access(TOOL,F_OK)==0;
     if(!access(TOOL ".prior",F_OK))return 26;
-    int stopped=stopJob();
-    if(stopped<0)return 25;
-    if(old&&rename(TOOL,TOOL ".prior"))return stopped&&launch("bootstrap")?26:22;
+    if(!put(TOOL ".new",binary,0700)){unlink(TOOL ".new");return 22;}
+    int stopped=stopJob(NO);
+    if(stopped<0){unlink(TOOL ".new");return 25;}
+    if(old&&rename(TOOL,TOOL ".prior")){
+        unlink(TOOL ".new");
+        return stopped&&launch("bootstrap")?26:22;
+    }
     if(rename(TOOL ".new",TOOL)){
+        unlink(TOOL ".new");
         if(old&&rename(TOOL ".prior",TOOL))return 26;
         return stopped&&launch("bootstrap")?26:22;
     }
@@ -178,35 +180,47 @@ static int setup(const char *socketPath){
     if(rc){
         if(old){if(rename(TOOL ".prior",TOOL))return 26;}else if(unlink(TOOL))return 26;
         if(rc!=26&&stopped&&launch("bootstrap"))return 26;
-    }else unlink(TOOL ".prior");
+    }else if(old && unlink(TOOL ".prior"))return 17;
     close(lock);return rc;
 }
 static int removeJob(void){
+    // Allow an interrupted removal to resume even when the plist, binary
+    // or directory has already been deleted. Never recursively delete BASE.
+    if(mkdir(BASE,0755)&&errno!=EEXIST)return 20;
     if(!safeDir()||!safeFiles())return 20;
     int lock=open(BASE "/.lock",O_CREAT|O_NOFOLLOW|O_RDWR|O_CLOEXEC,0600);
     if(lock<0||flock(lock,LOCK_EX|LOCK_NB))return 21;
     NSData *plist=[NSData dataWithContentsOfFile:@PLIST];
-    if(!plist)return 17;
-    int stopped=stopJob();
+    if(!plist&&!access(PLIST,F_OK))return 17;
+    int stopped=stopJob(YES);
     if(stopped<0)return 25;
-    if(unlink(PLIST))return stopped&&launch("bootstrap")?26:17;
+    if(unlink(PLIST)&&errno!=ENOENT)return stopped&&launch("bootstrap")?26:17;
     if(item(YES,nil,NULL)){
-        if(!put(PLIST,plist,0644)||(stopped&&launch("bootstrap")))return 26;
+        if((plist&&!put(PLIST,plist,0644))||
+           (stopped&&(!plist||access(TOOL,F_OK)||launch("bootstrap"))))return 26;
         return 16;
     }
-    const char *paths[]={STATUS,NETFILE,TOOL ".new",TOOL ".prior",TOOL,BASE "/.lock",NULL};
-    for(int i=0;paths[i];i++)if(unlink(paths[i])&&errno!=ENOENT)return 17;
-    close(lock);rmdir(BASE);return 0;
+    const char *paths[]={STATUS,NETFILE,TOOL ".new",TOOL ".prior",TOOL,NULL};
+    int rc=0;
+    for(int i=0;paths[i];i++)if(unlink(paths[i])&&errno!=ENOENT)rc=17;
+    if(!rc&&unlink(BASE "/.lock")&&errno!=ENOENT)rc=17;
+    if(!rc&&rmdir(BASE)&&errno!=ENOENT)rc=17;
+    close(lock);
+    return rc;
 }
 int control(int argc,char **argv){
     if(geteuid()!=0)return 77;
     umask(0022);
     if(argc==3&&!strcmp(argv[1],"--install"))return setup(argv[2]);
-    if(argc==3&&!strcmp(argv[1],"--configure")&&safeDir())return configure(argv[2]);
+    if(argc==3&&!strcmp(argv[1],"--configure")&&safeDir()&&safeFiles())return configure(argv[2]);
     if(argc==2&&!strcmp(argv[1],"--remove"))return removeJob();
     if(argc==2&&!strcmp(argv[1],"--tick")&&safeDir()&&safeFiles()){
         int lock=open(BASE "/.lock",O_NOFOLLOW|O_RDWR|O_CLOEXEC);
         if(lock<0||flock(lock,LOCK_EX))return 21;
+        struct stat locked,active;
+        if(fstat(lock,&locked)||lstat(BASE "/.lock",&active)||
+           locked.st_dev!=active.st_dev||locked.st_ino!=active.st_ino||
+           !safeDir()||!safeFiles()||access(PLIST,F_OK))return 20;
         int status=tick();close(lock);
         return status==31?31:0;
     }

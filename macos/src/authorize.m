@@ -51,18 +51,18 @@ static BOOL authorize(NSString *tool,NSString *args){
         if(nr==21)why=@"后台正在检查网络，请等本次检查结束后重试。";
         if(nr==25)why=@"无法确认后台任务已停止，未继续更换配置。请检查系统后台项目权限。";
         if(nr==26)why=@"未能确认旧配置已完整恢复。请先现场核对钥匙串及后台任务，暂勿依赖无人值守。";
+        if(nr==20)why=@"安装目录或文件权限异常。请核实系统安装目录及其所有者。";
+        if(nr==14||nr==22||nr==23)why=@"后台组件或状态文件写入失败。请检查磁盘空间和安装目录。";
         if(nr==17)why=@"未能清理所有程序文件。请检查后台任务和安装目录是否仍存在。";
         [a setInformativeText:F(@"%@\n错误代码 %lld",why,nr)];[a runModal];
     }
     return NO;
 }
 BOOL admin(BOOL remove,NSData *payload){
-    if(remove){
-        struct stat dir,bin;
-        if(lstat(BASE,&dir)||lstat(TOOL,&bin)||!S_ISDIR(dir.st_mode)||!S_ISREG(bin.st_mode)
-           ||dir.st_uid||bin.st_uid||((dir.st_mode|bin.st_mode)&0022))return NO;
-        return authorize(@TOOL,@"--remove");
-    }
+    // Remove via the current, bundled helper. A partial uninstall may have
+    // already removed the old executable or its launchd property list.
+    NSString *helper=[[[NSBundle mainBundle] bundlePath] stringByAppendingString:@"/Contents/Helpers/SZUReconnectService"];
+    if(remove)return authorize(helper,@"--remove");
     if(!payload||![payload length]||[payload length]>8192)return NO;
     char folder[]="/private/tmp/szu.XXXXXXXX";
     if(!mkdtemp(folder))return NO;
@@ -75,7 +75,6 @@ BOOL admin(BOOL remove,NSData *payload){
         __attribute__((objc_precise_lifetime)) NSData *hold=payload;
         Channel ctx={server,[hold bytes],[hold length],stop[0]};
         if(!pthread_create(&thread,NULL,deliver,&ctx)){
-            NSString *helper=[[[NSBundle mainBundle] bundlePath] stringByAppendingString:@"/Contents/Helpers/SZUReconnectService"];
             ok=authorize(helper,F(@"--install %@",quote(S(sa.sun_path))));
             write(stop[1],"x",1);
             pthread_join(thread,NULL);
