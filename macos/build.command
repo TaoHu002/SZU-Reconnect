@@ -18,6 +18,8 @@ xcrun clang "${common[@]}" -UNDEBUG src/srun.c tests/protocol.c -o "$build/tests
 "$build/tests"
 xcrun clang "${common[@]}" -fobjc-arc -UNDEBUG tests/state.m -framework Foundation -o "$build/state-tests"
 "$build/state-tests"
+xcrun clang "${common[@]}" -fobjc-arc -UNDEBUG tests/scenarios.m src/srun.c -framework Foundation -o "$build/scenarios"
+"$build/scenarios"
 xcrun clang "${common[@]}" "${universal[@]}" -fobjc-arc src/main.m src/network.m src/authorize.m \
     -framework Cocoa -o "$out/MacOS/SZUReconnect"
 xcrun clang "${common[@]}" "${universal[@]}" -fobjc-arc -DDAEMON=1 \

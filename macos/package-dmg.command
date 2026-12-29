@@ -2,8 +2,6 @@
 set -euo pipefail
 # Share the exact build directory with the app build, including its self-tests.
 source "$(dirname "$0")/build.command"
-app="$build/SZU Reconnect.app"
-version="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$app/Contents/Info.plist")"
 image="$build/SZU-Reconnect-macOS-$version.dmg"
 stage="$build/image"
 mount="$build/mounted"
