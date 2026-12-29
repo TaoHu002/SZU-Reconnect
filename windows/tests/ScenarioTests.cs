@@ -55,7 +55,7 @@ internal partial class SelfTest {
         Assert(waiting.RetryNote(Noon.AddMinutes(5)).Contains("下一轮"),"eligible");
         Assert(waiting.RetryNote(Noon.AddDays(-1)).Contains("时钟"),"future time");
         Assert(StateFile.Parse(Stamp(Noon)+"|13|3|"+Noon.Ticks).RetryNote(Noon).Contains("暂停"),"pause during later timeout");
-        Assert(Upgrade.Offered("1.2.1.0") && Upgrade.Offered("1.3.0.0") && Upgrade.Offered("1.4.0.0") && !Upgrade.Offered("1.4.1.0") && !Upgrade.Offered("2.0.0.0"),"upgrade sources");
+        Assert(Upgrade.Offered("1.2.1.0") && Upgrade.Offered("1.3.0.0") && Upgrade.Offered("1.4.0.0") && Upgrade.Offered("1.4.1.0") && !Upgrade.Offered("1.5.0.0") && !Upgrade.Offered("2.0.0.0"),"upgrade sources");
         Assert(Upgrade.Supported("5FE8CDF5C8721B4FF83C03A27A5D30B8833BB3E7836BE638093EB12525E8415B"),"1.2.1 release");
         Assert(Upgrade.Supported("0D6B0FE63ADF9361BCABDEDDA12B38A56D8EB9FFAD7F18812FD8150BF575141E"),"1.3.0 release");
     }

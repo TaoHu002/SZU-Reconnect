@@ -16,11 +16,11 @@ internal partial class SelfTest {
         public string Address {get{return "192.0.2.1";}}
         public bool Stable(){return ++Calls!=SwitchAt;}
         public string CheckSite(){LastStep="site";return NoSite?"":"3";}
-        public int Probe(){int c=(++Probes==1?Status:Probes>=3&&Late.HasValue?Late.Value:After);H.Portal=Health.AuthText(c);return c;}
-        public int Prepare(string zone){Reads++;LastStep="ready";return Ready;}
+        public int Probe(){if(ThrowOnProbe!=null)throw ThrowOnProbe;int c=(++Probes==1?Status:Probes>=3&&Late.HasValue?Late.Value:After);H.Portal=Health.AuthText(c);return c;}
+        public int Prepare(string zone){Reads++;LastStep="ready";if(ThrowOnPrepare!=null)throw ThrowOnPrepare;return Ready;}
         internal int? Late;
         internal LoginReply Reply=LoginReply.Accepted;
-        internal Exception ThrowOnSubmit;
+        internal Exception ThrowOnSubmit,ThrowOnPrepare,ThrowOnProbe;
         public LoginReply Submit(){
             Sends++;
             Assert(LastStep=="saved" && Retry.Last==Utc && Retry.Attempts>0,"counter saved before send");

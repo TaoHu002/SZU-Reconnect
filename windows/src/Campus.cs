@@ -18,8 +18,8 @@ using System.Threading;
 
 [assembly: AssemblyTitle("SZU Reconnect")]
 [assembly: AssemblyDescription("深圳大学有线校园网自动重连工具（非官方）")]
-[assembly: AssemblyVersion("1.4.1.0")]
-[assembly: AssemblyFileVersion("1.4.1.0")]
+[assembly: AssemblyVersion("1.5.0.0")]
+[assembly: AssemblyFileVersion("1.5.0.0")]
 
 static partial class Campus {
     internal const string Name = "SZU-Ethernet-Reconnect";
@@ -187,7 +187,7 @@ static partial class Campus {
         return state!=null;
     }
     internal static bool Installed {get{return File.Exists(Binary)&&File.Exists(State);}}
-    internal const string Version="1.4.1";
+    internal const string Version="1.5.0";
     internal static string InstalledVersion(){
         try{return FileVersionInfo.GetVersionInfo(Binary).FileVersion??"";}catch{return "";}
     }

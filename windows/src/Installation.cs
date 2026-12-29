@@ -53,6 +53,7 @@ internal static class Installation {
         foreach(string path in new[]{Campus.Binary,Campus.Key,Campus.AdapterFile,Campus.State})
             if(!Present(path)&&requireExisting)throw new FileNotFoundException();
         foreach(string path in Journal.Files)Present(path);
+        Present(GuardState.FileName);
     }
     internal static dynamic Scheduler(){
         dynamic service=Activator.CreateInstance(Type.GetTypeFromProgID("Schedule.Service"));
@@ -176,6 +177,9 @@ internal static class Installation {
                 if(adapter==null || adapter.Address!=expectedAddress)throw new IOException("所选网卡地址变化");
                 string next=NextAdapterState(StateFile.ReadForWorker(Campus.State));
                 using(var changes=new Changes()){
+                    var guard=GuardState.Current();
+                    guard.Proof=0;
+                    GuardState.Stage(changes,guard);
                     changes.Replace(Campus.AdapterFile,t=>File.WriteAllText(t,id));
                     changes.Replace(Campus.State,t=>File.WriteAllText(t,next));
                     try{task.Enabled=true;task.Run(null);}
@@ -187,7 +191,40 @@ internal static class Installation {
             }
         }
     }
-    internal static void Install(string name,string pwd,string nicId,string expectedAddress){
+    internal static void SetGuard(bool enabled){
+        using(Acquire()){
+            CheckFiles(true);
+            dynamic task=Existing(Scheduler().GetFolder("\\"));
+            if(task==null || !(bool)task.Enabled || !Scheduled(task))throw new InvalidOperationException("请先检查后台任务");
+            try{
+                task.Enabled=false;
+                WaitIdle(task);
+                using(var changes=new Changes()){
+                    var guard=GuardState.Current();
+                    guard.Enabled=enabled;
+                    GuardState.Stage(changes,guard);
+                    changes.Commit();
+                }
+            }finally{if(!(bool)task.Enabled)task.Enabled=true;}
+        }
+    }
+    static bool SameConfiguration(byte[] candidate){
+        if(!Present(Campus.Key))return false;
+        byte[] existing;
+        try{existing=ProtectedData.Unprotect(File.ReadAllBytes(Campus.Key),null,DataProtectionScope.LocalMachine);}
+        catch(CryptographicException){return false;}
+        try{
+            byte[] plain=ProtectedData.Unprotect(candidate,null,DataProtectionScope.LocalMachine);
+            try{return plain.SequenceEqual(existing);}
+            finally{Array.Clear(plain,0,plain.Length);}
+        }finally{Array.Clear(existing,0,existing.Length);}
+    }
+    internal static string ConfigState(bool same,string previous){
+        if(!same)return Journal.Now()+"|19|0|0";
+        if(StateFile.Parse(previous)==null)return Journal.Now()+"|48|3|"+DateTime.UtcNow.Ticks.ToString(CultureInfo.InvariantCulture);
+        return NextAdapterState(previous);
+    }
+    internal static void Install(string name,string pwd,string nicId,string expectedAddress,bool enableGuard=false){
         if(!Campus.IsAdmin())throw new UnauthorizedAccessException();
         if(string.IsNullOrWhiteSpace(name)||string.IsNullOrEmpty(pwd) || name.Contains("\0") || pwd.Contains("\0"))
             throw new ArgumentException();
@@ -208,12 +245,20 @@ internal static class Installation {
                 if(previous)WaitIdle(task);
                 var current=Adapter.Find(nicId);
                 if(current==null || current.Address!=expectedAddress)throw new IOException("所选网卡已断开或地址已变化");
+                bool same=SameConfiguration(encrypted);
+                string next=ConfigState(same,same && Present(Campus.State)?StateFile.ReadForWorker(Campus.State):"");
+                var guard=Present(GuardState.FileName)?GuardState.Current():GuardState.Legacy(previous);
+                if(!guard.Available)guard=new GuardState{Available=true,Reserved=DateTime.UtcNow.Ticks};
+                if(!same || !Present(Campus.AdapterFile) ||
+                   !string.Equals(File.ReadAllText(Campus.AdapterFile).Trim(),nicId,StringComparison.OrdinalIgnoreCase))guard.Proof=0;
+                guard.Enabled=enableGuard;
                 Journal.Prepare();
                 using(var changes=new Changes()){
                     if(!RunningInstalled)changes.Replace(Campus.Binary,t=>File.Copy(Source,t,false));
                     changes.Replace(Campus.AdapterFile,t=>File.WriteAllText(t,nicId));
                     changes.Replace(Campus.Key,t=>File.WriteAllBytes(t,encrypted));
-                    changes.Replace(Campus.State,t=>File.WriteAllText(t,Journal.Now()+"|19|0|0"));
+                    GuardState.Stage(changes,guard);
+                    changes.Replace(Campus.State,t=>File.WriteAllText(t,next));
                     var acl=File.GetAccessControl(Campus.State);
                     acl.SetAccessRule(new FileSystemAccessRule(Campus.Account,FileSystemRights.Write,AccessControlType.Allow));
                     File.SetAccessControl(Campus.State,acl);
@@ -257,7 +302,7 @@ internal static class Installation {
             File.Delete(Campus.Key);File.Delete(Campus.AdapterFile);
             RemoveEmpty(Campus.Vault);
             foreach(string file in Journal.Files)File.Delete(file);
-            File.Delete(Campus.State);
+            File.Delete(Campus.State);File.Delete(GuardState.FileName);
             if(!RunningInstalled)File.Delete(Campus.Binary);
         }
         RemoveEmpty(Campus.Dir);

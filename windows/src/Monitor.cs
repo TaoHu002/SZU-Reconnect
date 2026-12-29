@@ -69,11 +69,11 @@ static partial class Campus {
         if(transport.FilteredFakeIp && !h.Action.Contains("过滤异常解析"))h.Note("过滤异常解析");
         if(transport.UsedAdapterDns && !h.Action.Contains("网卡 DNS 复查"))h.Note("网卡 DNS 复查");
     }
-    static int ReadPortalState(Health h){
+    static int ReadPortalState(Health h,bool handleLimits=false){
         try{
             int code=Probe();
             h.Portal=Health.AuthText(code);return code;
-        }catch(PortalHttpException){h.Portal="响应异常";return 13;}
+        }catch(PortalHttpException){h.Portal="响应异常";if(handleLimits)throw;return 13;}
         catch(Exception e){h.Portal=Health.Failure(e);return 13;}
         finally{RecordTransport(h);}
     }
@@ -91,35 +91,45 @@ static partial class Campus {
         RecordTransport(health);
         string stamp=Journal.Now();
         string status=string.Format(CultureInfo.InvariantCulture,"{0}|{1}|{2}|{3}",stamp,code,retry.Attempts,retry.Last);
-        StateFile.Write(State,status,code==20 || code==23 || code==48);
+        StateFile.Write(State,status,retry.Attempts>0 || code==48);
         Journal.TryWrite(health,code,stamp,clock.ElapsedMilliseconds);
     }
     sealed class LiveRecovery : IRecoverySteps {
         string username,zone;
+        internal bool SubmittedProof;
+        internal bool Matches{get{return SubmittedProof && !string.IsNullOrEmpty(username) && username==onlineUser;}}
         string[] fields;
         public int Budget {get{return Remaining;}}
         public long Utc {get{return DateTime.UtcNow.Ticks;}}
         public string Address {get{return ip;}}
         public bool Stable(){return SameAddress();}
         public string CheckSite(){return Portal();}
-        public int Probe(){return ReadPortalState(health);}
+        public int Probe(){return ReadPortalState(health,true);}
         public void Wait(int milliseconds){Thread.Sleep(milliseconds);}
         public void External(){Campus.External();}
         public void Save(int code){
             Store(code);
-            if(code==23)persistedBlock=true;
+            if(code==23){
+                persistedBlock=true;
+                GuardState.Record(false);
+            }
         }
         public int Prepare(string ac){return Prepare(ac,null);}
         public int Prepare(string ac,string expected){
             string[] pair;
             try{pair=Unlock();}catch{health.Note("无法读取保存的配置");return 24;}
-            if(expected!=null && (expected.Length==0 || pair[0]!=expected))return 14;
+            if(expected!=null && (expected.Length==0 || pair[0]!=expected)){health.Note("当前账号与配置不符");return 40;}
             username=pair[0];zone=ac;
             var challenge=Api("get_challenge","username",username);
             var refusal=LoginResult.ProtectedReason(Message(challenge));
             if(refusal.HasValue){health.Note(LoginResult.Label(refusal.Value));return 23;}
             string error=Field(challenge,"error");
-            if(error!="" && error!="ok")return 14;
+            string res=Field(challenge,"res");
+            if((error!="" && error!="ok" && error!="success") || res=="fail" || res=="error" || res=="denied"){
+                var issue=LoginResult.Classify(error,res,Message(challenge));
+                health.Note(LoginResult.Label(issue));
+                return LoginResult.Stops(issue)?23:13;
+            }
             string token=Field(challenge,"challenge"),client=Field(challenge,"client_ip");
             if(!Regex.IsMatch(token,@"\A[a-fA-F0-9]{32,128}\z") || (client!="" && client!=ip))return 14;
             fields=Fields(username,pair[1],ip,zone,token);
@@ -132,11 +142,19 @@ static partial class Campus {
         public LoginReply Submit(){
             var response=Api("srun_portal","action","login","username",username,"password",fields[0],"os","Windows 11","name","Windows",
                 "double_stack","0","chksum",fields[2],"info",fields[1],"ac_id",zone,"n","200","type","0");
-            return LoginResult.Classify(Field(response,"error"),Field(response,"res"),Message(response));
+            string error=Field(response,"error"),result=Field(response,"res");
+            var reply=LoginResult.Classify(error,result,Message(response));
+            SubmittedProof=reply==LoginReply.Accepted && LoginResult.ConfirmedLogin(error,result);
+            return reply;
         }
     }
     static int Authenticate(){
-        return Recovery.Run(new LiveRecovery(),health,retry);
+        var session=new LiveRecovery();
+        int result=Recovery.Run(session,health,retry);
+        if((result==1 || (result>=40 && result<=44)) && session.Matches && health.Portal=="在线"){
+            if(!GuardState.Record(true))health.Note("保护状态异常");
+        }
+        return result;
     }
     static int Tick(string previous){
         clock.Start();
@@ -148,10 +166,12 @@ static partial class Campus {
         if(nic==null){health.Portal="无网卡";health.Note(Adapter.Absence(selectedId));return 10;}
         nicIndex=nic.Index;initialIP=nic.Address;
         int code=Cycle.Run(health,()=>ReadPortalState(health),External,Fresh,Authenticate,SameAddress);
-        if(code==40 && retry.Attempts==0 && health.Action.Contains(StaleSession.Sample))
-            code=CheckStale(previous);
+        if(StaleSession.Observe(code,health,retry,DateTime.UtcNow.Ticks))code=CheckStale(previous);
         // Waiting for Internet access must not clear an existing manual hold.
-        if(code==0 || code==1)retry.Verified(0);
+        if(code==0 || code==1){
+            retry.Verified(0);
+            if(GuardState.Current().FailStage>0)GuardState.Backoff(0);
+        }
         return code;
     }
     static int RunTick(){

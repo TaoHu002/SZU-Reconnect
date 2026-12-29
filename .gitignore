@@ -10,6 +10,7 @@
 .env*
 Private/
 status.txt
+guard.txt
 status.json
 adapter.txt
 windows/dist/

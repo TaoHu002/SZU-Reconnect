@@ -16,6 +16,20 @@ internal static class StaleSession {
     internal static bool TimedOut(Health h){
         return h.Portal=="在线" && h.A==Health.Timeout && h.B==Health.Timeout && h.Route=="所选网卡";
     }
+    // Only collect evidence after a temporary retry gate expires.
+    // A manual hold survives indefinitely while Internet access is down.
+    internal static bool Observe(int code,Health h,RetryState retry,long utc){
+        if(code<40 || code>44 || h.Portal!="在线")return false;
+        int gate=retry.Gate(utc);
+        if(gate==0 && retry.Attempts!=0){
+            retry.Clear();
+            h.Note("临时等待已结束，重新观察");
+        }
+        if(code!=40 || !TimedOut(h) || !h.Action.Contains(Sample))return false;
+        if(gate==0)return true;
+        h.Action=h.Action.Replace(Sample,gate==23?"等待人工验证":"等待认证间隔");
+        return false;
+    }
     internal static bool Eligible(IEnumerable<string[]> rows,DateTime now,string state){
         int count=0;
         DateTime newer=now;
@@ -82,13 +96,26 @@ internal static class StaleSession {
 static partial class Campus {
     // Verify the session is still the same one and the local credential can
     // be used to build a valid request. Never reuse this challenge for login.
-    static string Preflight(string user,long since){
-        if(string.IsNullOrWhiteSpace(user) || since<=0 || !SameAddress())return null;
-        string zone=Portal();
-        if(ReadPortalState(health)!=0 || !SameAddress() || onlineUser!=user ||
-           onlineSince!=since || transport.DefaultRouteDiffers || transport.FilteredFakeIp)return null;
-        if(new LiveRecovery().Prepare(zone,user)!=0 || !SameAddress())return null;
-        return zone;
+    static int Preflight(string user,long since,out string zone){
+        zone=null;
+        if(string.IsNullOrWhiteSpace(user) || since<=0 || !SameAddress())return 40;
+        var session=new LiveRecovery();
+        int status;
+        try{
+            zone=Portal();
+            if(Probe()!=0 || !SameAddress() || onlineUser!=user || onlineSince!=since ||
+               transport.DefaultRouteDiffers || transport.FilteredFakeIp)return 40;
+            status=session.Prepare(zone,user);
+        }catch(PortalHttpException error){
+            return Recovery.Rejected(session,health,retry,LoginResult.Http(error.StatusCode),true);
+        }catch(Exception){return Recovery.Defer(session,health,retry,13,true);}
+        if(status==23){
+            health.Note("预检受限");
+            return Recovery.Pause(session,health,retry);
+        }
+        if(status==24 || status==40)return status;
+        if(status!=0)return Recovery.Defer(session,health,retry,40,true);
+        return !SameAddress() || transport.DefaultRouteDiffers || transport.FilteredFakeIp?40:0;
     }
     static void SignOutHere(string user,string zone){
         Api("srun_portal","action","logout","username",user,"ac_id",zone);
@@ -98,22 +125,32 @@ static partial class Campus {
         long since=onlineSince;
         string zone;
         try{
+            string reason=GuardState.Current().Block(DateTime.UtcNow.Ticks);
+            if(reason!=""){health.Note(reason);return 40;}
             if(since<=0 || DateTimeOffset.UtcNow.ToUnixTimeSeconds()-since<600 ||
                Remaining<30500 || !StaleSession.Ready(previous))return 40;
             if(transport.DefaultRouteDiffers || transport.FilteredFakeIp || !StaleSession.Quiet(selectedId,nicIndex)){
                 health.Note("额外复核未通过");return 40;
             }
-            zone=Preflight(user,since);
+            int preflight=Preflight(user,since,out zone);
+            if(preflight!=0){
+                if(preflight==40)health.Note("重登条件不足");
+                return preflight;
+            }
             if(zone==null || Remaining<22500 || !SameAddress() ||
                StateFile.ReadForWorker(State).Trim()!=previous.Trim()){
                 health.Note("重登条件不足");return 40;
             }
             // Reserve even if the reply is lost or the process is killed.
+            if(!GuardState.Reserve()){health.Note("保护状态异常");return 40;}
             health.Note(StaleSession.Marker);
             if(!Journal.TryWrite(health,40,Journal.Now(),clock.ElapsedMilliseconds)){
                 health.Note("保护记录写入失败");return 40;
             }
-        }catch{health.Note("重登条件不足");return 40;}
+        }catch{
+            if(retry.Attempts==RetryState.Manual)return 23;
+            health.Note("重登条件不足");return 40;
+        }
         if(!SameAddress())return Cycle.Changed(health);
         if(Remaining<22000)return 47;
         try{SignOutHere(user,zone);}

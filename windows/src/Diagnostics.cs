@@ -13,7 +13,9 @@ internal sealed class Reading {
     internal readonly string Stamp;
     internal readonly int Passed;
     internal bool Tested {get{return A!=Health.Skip || B!=Health.Skip;}}
-    internal bool Partial {get{return Passed==1 && A!=Health.Skip && B!=Health.Skip;}}
+    internal bool Incomplete {get{return A=="探测未完成" || B=="探测未完成";}}
+    internal bool BothMeasured {get{return !Incomplete && A!=Health.Skip && B!=Health.Skip && A!="未知" && B!="未知";}}
+    internal bool Partial {get{return Passed==1 && BothMeasured;}}
     internal bool RouteWarning {get{return Route=="路径不同" || Route=="其他网卡" || Route=="无路由";}}
     internal bool UuWarning {get{return UU=="服务停止" || UU=="未见 TCP" || UU=="服务切换";}}
     internal bool Warning {get{return Level>0;}}
@@ -21,7 +23,7 @@ internal sealed class Reading {
     internal readonly string Hour;
     internal string Duration {get{return Milliseconds<1000?Milliseconds+" ms":
         (Milliseconds/1000.0).ToString("0.0",CultureInfo.InvariantCulture)+" 秒";}}
-    internal string Internet {get{return !Tested?"未检测":Passed==2?"两站通过":Passed==1?"一站通过":"未通过";}}
+    internal string Internet {get{return !Tested?"未检测":Passed==2?"两站通过":Passed==1?"一站通过":!BothMeasured?"未完成":"未通过";}}
     internal string UUText {get{return UU=="已有连接"?(Passed>0 && Portal=="在线"?"有 TCP 连接":"TCP 待核实"):UU;}}
     internal bool VpnHint {get{return Vpn=="虚拟网卡开" || Vpn=="发现进程" || Proxy=="发现进程";}}
     internal string ConnectionHint {
@@ -37,7 +39,7 @@ internal sealed class Reading {
     internal string RouteText {get{return Route==Health.Skip?"未检测":Route;}}
 
     static readonly HashSet<string> Tests=new HashSet<string>(new[]{
-        "未测","通过","超时","DNS 失败","DNS 超时","DNS 异常","TLS 异常","响应异常","连接失败","网络资源不足","连接被限制","路径不可达","未知"});
+        "未测","通过","超时","响应超时","探测未完成","DNS 失败","DNS 超时","DNS 异常","TLS 异常","响应异常","连接失败","网络资源不足","连接被限制","路径不可达","未知"});
     static readonly HashSet<string> PortalStates=new HashSet<string>(Tests.Concat(new[]{
         "在线","无网卡","未登录","待复查","未确认","访问失败"}));
     static readonly HashSet<string> UuStates=new HashSet<string>(new[]{
@@ -47,6 +49,7 @@ internal sealed class Reading {
     static readonly HashSet<string> Software=new HashSet<string>(new[]{
         "未见","发现进程","虚拟网卡开","未知","未测"});
     static readonly HashSet<string> Steps=new HashSet<string>(new[]{
+        "临时等待已结束","重新观察","等待认证间隔","未确认凭据","保护未开启","保护状态异常","处于保护间隔","预检受限","预检未通过",
         StaleSession.Sample,StaleSession.Marker,"额外复核未通过","重登条件不足","保护记录写入失败",
         "注销响应未确认","已尝试注销本机","仍在线","停止重登",
         "常规检查","认证在线但外网未通","复查认证","复查恢复","保持连接","下分钟再查",
@@ -118,9 +121,10 @@ internal sealed class Reading {
     }
     internal string RecoveryReason {
         get {
-            if(Code!=22 && Code!=23)return "";
+            if(Code!=22 && Code!=23 && !Action.Contains("预检未通过"))return "";
             foreach(string entry in Action.Split('，')){
                 if(entry=="等待人工验证")return "";
+                if(entry=="预检未通过")return "认证预检未通过，未提交密码";
                 if(entry.StartsWith("认证请求",StringComparison.Ordinal))return entry;
                 if(entry=="复查未登录" || entry=="提交后未能确认认证结果")return "登录后仍未确认在线";
                 if(entry=="账号或密码需核实" || entry=="需要人工验证" || entry=="校方限制登录" ||
@@ -141,10 +145,13 @@ internal sealed class Reading {
                 if(Passed!=2)return "网络可用，部分未检测";
                 return Code==1?"校园网已重连":"校园网已连接";
             }
+            if((Code==13||Code==14) && Action.Contains("预检未通过"))return "认证预检未通过";
             if(Code==21 && Action.Contains("按间隔"))return "正在等待自动重试";
             if(Code==22 && Action.Contains("间隔 "))return "本次未连上，稍后重试";
             if(Code==23 || Code==48)return "自动认证已暂停";
-            if(Code==40 || Code==41 || Code==42 || Code==43)return "认证在线，外网未通";
+            if(Incomplete)return "外网探测未完成";
+            if(Code==43)return "认证在线，外网验证异常";
+            if(Code==40 || Code==41 || Code==42)return "认证在线，外网未通";
             return Summary;
         }
     }
@@ -164,6 +171,8 @@ internal sealed class Reading {
                 if((Code==13 || Code==45 || Code==46) && Action.Contains("认证默认路由异常"))
                     return "认证服务的默认路由异常，请检查 VPN 是否允许访问校园网。";
             }
+            if((Code==13||Code==14) && Action.Contains("预检未通过"))
+                return "暂未通过认证预检，本轮未提交密码。后台会在等待期结束后复核。";
             if(Code==21)return "继续检测校园网，到期后再确认是否需要登录。";
             if(Code==22){
                 if(Action.Contains("认证请求超时"))return "登录请求超时。后台会先核实是否已在线，避免重复提交。";
@@ -177,13 +186,29 @@ internal sealed class Reading {
                 if(Action.Contains("校方拒绝"))return "收到未识别的认证答复，已暂停提交。请在认证页核实。";
                 return "请在校园网认证页手动确认。检测到在线后会恢复自动重连。";
             }
+            if(Incomplete && Passed==0)return "探测未在时限内完成，无法确认外网状态，本轮不会据此注销。";
+            if(Code==43 && (A=="响应超时"||B=="响应超时"))
+                return "TCP 连接已建立，但 HTTPS 响应超时。请检查 VPN 和代理，本轮不会据此注销。";
             if(Code==41 && (A=="DNS 异常" || B=="DNS 异常"))
                 return "外网域名返回非公网地址，请检查 VPN 或代理的 DNS 设置。";
             if((Code==46 || Code==13 || Code==45) && Action.Contains("过滤异常解析"))
                 return "校园网域名解析到保留地址，已跳过。请核对 VPN 的 DNS 设置。";
             if(Code==45)return "外网可用。校园网认证查询未得到确认，稍后会再检查。";
-            if(Code==40 && Action.Contains(StaleSession.Marker))return "本机重登保护已启用，24 小时内不会再次自动注销。";
-            if(Code==40 && Action.Contains(StaleSession.Sample))return "连续超时满 10 分钟后将复核线路。符合保护条件时仅重登本机一次。";
+            if(Code==40){
+                if(Action.Contains("保护记录写入失败")||Action.Contains("保护状态异常"))
+                    return "保护记录不可用，本轮未自动注销。请检查后台文件和权限。";
+                if(Action.Contains("未确认凭据"))return "保存的凭据尚未验证，本轮保留在线会话。";
+                if(Action.Contains("保护未开启"))return "保护性重登已关闭。确认掉线后仍可按常规流程登录。";
+                if(Action.Contains("处于保护间隔"))return "本次处于 24 小时保护间隔，未再次注销。常规掉线登录不受此限制。";
+                if(Action.Contains("等待认证间隔"))return "上次认证仍在等待复查，本次保留在线会话。";
+                if(Action.Contains("等待人工验证")||Action.Contains("预检受限"))return "本轮未自动注销。请在校园网认证页核实账号及验证要求。";
+                if(Action.Contains("预检未通过")||Action.Contains("重登条件不足"))
+                    return "网卡、会话或认证预检未通过，本次保留在线会话。";
+                if(Action.Contains("额外复核未通过"))return "线路或流量复核未通过，本次保留会话。请检查 VPN 和代理。";
+                if(Action.Contains(StaleSession.Marker))return "已预留本机重登机会。24 小时内不再自动注销，仍可常规登录。";
+                if(Action.Contains("临时等待已结束"))return "上次认证等待期已结束。继续观察外网状态，暂不注销本机。";
+                if(Action.Contains(StaleSession.Sample))return "已记录双站连续超时。满 10 分钟后仍需核实线路、凭据及保护条件。";
+            }
             if((Code==40 || Code==42 || Code==43) && VpnHint)
                 return "校园认证仍在线，请核对 VPN、代理或校园网出口，暂不重复登录。";
             if(Code==25)return "检查期间网卡发生变化，旧结果已丢弃，下轮将重新检测。";

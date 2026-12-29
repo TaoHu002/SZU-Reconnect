@@ -84,9 +84,9 @@ internal sealed class DiagnosticDialog : LocalDialog {
 }
 
 internal sealed class ReportDialog : LocalDialog {
-    internal ReportDialog(string text,bool oneHour):base("诊断报告",text,684,565){
-        LabelAt("诊断报告",24,17,300,35,large,Ui.Ink,Ui.Canvas);
-        LabelAt((oneHour?"所选小时":"当前及之前 23 个小时")+"，含所有检查结果。报告保留时间和网络状态，不含账号、密码或 IP。",
+    internal ReportDialog(string text,bool oneHour,bool today=false):base("诊断报告",text,684,565){
+        LabelAt(today?"今日概况":"诊断报告",24,17,300,35,large,Ui.Ink,Ui.Canvas);
+        LabelAt((today?"今日零时至今":oneHour?"所选小时":"当前及之前 23 个小时")+"，含所有检查结果。报告保留时间和网络状态，不含账号、密码或 IP。",
             24,54,632,34,body,Ui.Muted,Ui.Canvas);
         var preview=new TextBox{Multiline=true,ReadOnly=true,WordWrap=true,ScrollBars=ScrollBars.Vertical,
             BorderStyle=BorderStyle.None,BackColor=Ui.Surface,ForeColor=Ui.Ink,Font=body,Text=summary,

@@ -10,7 +10,10 @@ internal sealed partial class Setup : Form {
     const int LeftEdge=435,FieldWidth=432;
     readonly ActionButton existing=new ActionButton("active","当前配置","shield");
     readonly ActionButton edit=new ActionButton("segment","更新账号密码","user");
-    bool hasSaved,editing;
+    readonly GuardSwitch guard=new GuardSwitch();
+    GuardInfo protection;
+    bool hasSaved,editing,guardLoading;
+    bool GuardChanged {get{return Maintain && protection!=null && protection.Available && guard.Checked!=protection.Enabled;}}
     string originalId;
     bool Maintain {get{return hasSaved && !editing;}}
     bool Switching {get{return Maintain && current!=null && !string.Equals(current.Id,originalId,StringComparison.OrdinalIgnoreCase);}}
@@ -39,7 +42,7 @@ internal sealed partial class Setup : Form {
         AutoScaleMode=AutoScaleMode.None;
         Text="SZU Reconnect  ·  连接设置";
         Icon=Icon.ExtractAssociatedIcon(Application.ExecutablePath);
-        ClientSize=new Size(Ui.Px(902),Ui.Px(608));
+        ClientSize=new Size(Ui.Px(902),Ui.Px(676));
         FormBorderStyle=FormBorderStyle.FixedSingle;MaximizeBox=false;
         StartPosition=FormStartPosition.CenterScreen;
         DoubleBuffered=true;BackColor=Ui.Surface;
@@ -49,7 +52,7 @@ internal sealed partial class Setup : Form {
         Font=body;
         using(var stream=typeof(Setup).Assembly.GetManifestResourceStream("campus.png"))
         using(var original=Image.FromStream(stream)){
-            var bounds=Ui.Rect(0,0,406,609);
+            var bounds=Ui.Rect(0,0,452,678);
             scene=new Bitmap(original,bounds.Size);
         }
         user=new Entry("校园网账号","请输入校园网账号",false,tips);
@@ -63,10 +66,16 @@ internal sealed partial class Setup : Form {
         Add(user,LeftEdge,207,FieldWidth,43,body,4);
         Add(pass,LeftEdge,290,FieldWidth,43,body,5);
         Add(again,LeftEdge,373,FieldWidth,43,body,6);
-        Add(save,LeftEdge,480,FieldWidth,48,buttonFont,7);
-        Add(history,648,552,96,32,boldSmall,8);
-        Add(remove,752,552,118,32,small,9);
-        Add(statusText,432,548,215,42,small,10);
+        Add(guard,LeftEdge,428,FieldWidth,58,body,7);
+        guard.CheckedChanged+=delegate{
+            if(guardLoading||busy)return;
+            SaveCaption();Message();
+        };
+        tips.SetToolTip(guard,"外网持续超时且多项复核通过时，最多每 24 小时自动注销本机一次。可能中断远程连接。关闭不影响常规掉线重连。");
+        Add(save,LeftEdge,548,FieldWidth,48,buttonFont,8);
+        Add(history,648,620,96,32,boldSmall,9);
+        Add(remove,752,620,118,32,small,10);
+        Add(statusText,432,616,215,42,small,11);
         select.AccessibleName="选择有线网卡";select.AccessibleRole=AccessibleRole.ButtonDropDown;
         AcceptButton=save;ActiveControl=select;
         picker.Font=body;
@@ -104,11 +113,26 @@ internal sealed partial class Setup : Form {
         }
         hasSaved=originalId!=null;
         editing=false;
+        RefreshProtection(true);
         SetLayout();
+    }
+    void RefreshProtection(bool reset){
+        bool pending=GuardChanged;
+        var next=new GuardInfo(hasSaved,hasSaved?Campus.InstalledVersion():"",GuardState.Current(),DateTime.Now);
+        if(!reset && protection!=null && protection.Summary==next.Summary)return;
+        protection=next;
+        guardLoading=true;
+        if(reset || (Maintain && (!pending || !next.Available)))guard.Checked=next.Enabled;
+        guardLoading=false;
+        guard.AccessibleDescription=hasSaved?next.Summary:"可选。自动注销可能中断远程连接。";
+        SaveCaption();
+        if(!reset && pending!=GuardChanged)Message();
+        Invalidate();
     }
     void Mode(bool update){
         if(busy || editing==update)return;
         editing=update;
+        RefreshProtection(true);
         if(!editing)ClearInputs();
         SetLayout();
         if(current!=null)Message();
@@ -133,17 +157,22 @@ internal sealed partial class Setup : Form {
         SaveCaption();Invalidate();
     }
     void SaveCaption(){
-        save.Text=busy?"正在处理…":Maintain?(Switching?"保存并切换网卡":"立即检测所选网卡"):
+        guard.Enabled=!busy && !Switching && (!Maintain || (protection!=null && protection.Available));
+        save.Enabled=!busy && (GuardChanged || current!=null);
+        select.Enabled=!busy && !GuardChanged && (current!=null || picker.Items.Count>0);
+        refresh.Enabled=edit.Enabled=!busy && !GuardChanged;
+        save.Text=busy?"正在处理…":GuardChanged?"保存重登设置":Maintain?(Switching?"保存并切换网卡":"立即检测所选网卡"):
             Campus.Installed?"保存新配置":"保存并启用";
     }
     void Message(string text=null,bool error=false){
+        if(text==null && GuardChanged)text="保存后仅变更保护性重登，不修改账号、网卡和重试记录。";
         if(text==null && current!=null && current.IsVirtual){text="当前为虚拟网卡，请确认它可直连校园网。";error=true;}
         if(text==null && current==null && IsHandleCreated){text="等待有线网卡就绪，请检查网线并刷新。";error=true;}
         note=text??(Maintain?(Switching?"只更换网卡，保留原账号、密码和重试次数。":"本次只读检测不会提交密码或改动后台。"):
             hasSaved?"新配置保存成功后才会替换原有账号和密码。":"保存后开机自动运行，关闭窗口不影响后台。");
         noteColor=error?Ui.Danger:text==null?Ui.HintInk:Ui.Blue;
         statusText.AccessibleDescription=note;
-        Invalidate(Ui.Rect(430,427,442,48));
+        Invalidate(Ui.Rect(430,495,442,48));
     }
     void Pick(Adapter item){
         current=item;select.Text=item!=null?item.Label:"未检测到有线网卡";
@@ -179,6 +208,7 @@ internal sealed partial class Setup : Form {
     }
     void UpdateStatus(){
         bool installed=Campus.Installed;
+        if(!busy)RefreshProtection(false);
         remove.Visible=installed;
         remove.Enabled=installed&&!busy;
         string label="未启用", line="v"+Campus.Version+"   ·   非官方工具", status="";
@@ -204,10 +234,11 @@ internal sealed partial class Setup : Form {
                     label=code==0?"已在线":"已重连";
                     ink=Ui.Green;fill=Ui.GoodTint;
                 }else{
-                    label=code==20?"重连中":code==21||code==22?"待重试":code==23||code==48?"已暂停":
+                    bool waiting=code==21||code==22||((code==13||code==14) && snapshot.Attempts>0);
+                    label=code==20?"重连中":waiting?"待重试":code==23||code==48?"已暂停":
                         code==41||code==46?"DNS 异常":code==45?"外网可用":
                         code>=40&&code<=44?"外网异常":"待连接";
-                    line=code==21||code==22?snapshot.RetryNote(DateTime.UtcNow):Health.Result(code)+"  ·  "+time.ToString("HH:mm:ss");
+                    line=waiting?snapshot.RetryNote(DateTime.UtcNow,Overview.FixedInterval(Campus.InstalledVersion())):Health.Result(code)+"  ·  "+time.ToString("HH:mm:ss");
                     ink=Ui.Amber;fill=Ui.WarningTint;
                 }
             }
@@ -264,8 +295,29 @@ internal sealed partial class Setup : Form {
         catch(Exception ex){if(!closing)Error(ex);}
         finally{if(!closing){Busy(false);UpdateStatus();}}
     }
+    bool ConfirmGuard(){
+        return MessageBox.Show(this,"开启后，若校园网显示在线但外网持续超时，后台会在凭据已验证并通过多项复核后尝试注销本机并重新登录，24 小时内最多一次。\r\n\r\n这可能中断 UU、VPN 和下载。若登录失败，可能需要现场恢复。确定开启吗？",
+            "开启保护性重登",MessageBoxButtons.YesNo,MessageBoxIcon.Warning,MessageBoxDefaultButton.Button2)==DialogResult.Yes;
+    }
+    async Task ApplyGuard(){
+        bool enabled=guard.Checked;
+        if(enabled && !ConfirmGuard())return;
+        try{
+            Busy(true);
+            await Task.Run(()=>Installation.SetGuard(enabled));
+            if(closing)return;
+            RefreshProtection(true);
+            if(!protection.Available || protection.Enabled!=enabled){
+                Message("保护状态尚未确认，请核实后台版本及设置。",true);return;
+            }
+            Message(enabled?"已开启保护性重登，仍需满足凭据和线路检查。":"已关闭保护性重登。常规掉线重连不受影响。");
+        }catch(Exception ex){if(!closing)Error(ex);}
+        finally{if(!closing){Busy(false);UpdateStatus();}}
+    }
     async Task Submit(){
-        if(current==null||busy)return;
+        if(busy)return;
+        if(GuardChanged){await ApplyGuard();return;}
+        if(current==null)return;
         if(Maintain){await UseExisting();return;}
         if(user.Input.Text.Length>128){Invalid(user,"账号过长，请检查输入内容。");return;}
         if(pass.Input.Text.Length>128){Invalid(pass,"密码过长，请检查输入内容。");return;}
@@ -273,6 +325,8 @@ internal sealed partial class Setup : Form {
         if(pass.Input.Text==""){Invalid(pass,"请输入校园网密码。");return;}
         if(again.Input.Text.Length>128){Invalid(again,"确认密码过长，请检查输入内容。");return;}
         if(pass.Input.Text!=again.Input.Text){Invalid(again,"两次输入的密码不一致，请重新确认。");return;}
+        bool enabled=guard.Checked;
+        if(enabled && !protection.Enabled && !ConfirmGuard())return;
         string id=current.Id,expectedAddress=current.Address;
         try{
             Busy(true);Message("正在核对所选网卡与深大认证服务…");
@@ -285,10 +339,10 @@ internal sealed partial class Setup : Form {
                 Message("网卡地址已变化，请刷新网卡后重试。",true);return;
             }
             string login=user.Input.Text.Trim(),pw=pass.Input.Text;
-            await Task.Run(()=>Installation.Install(login,pw,id,expectedAddress));
+            await Task.Run(()=>Installation.Install(login,pw,id,expectedAddress,enabled));
             if(closing)return;
             ClearInputs();LoadMode();
-            Message(check==0?"已启用。当前在线，新密码需等下次认证时验证。":"已启用，请稍后在连接概览中查看结果。");UpdateStatus();
+            Message(check==0&&!protection.Verified?"已启用。当前在线，密码需等下次认证时验证。":"已启用，请稍后在连接概览中查看结果。");UpdateStatus();
         }catch(Exception e){if(!closing)Error(e);}
         finally{if(!closing){Busy(false);UpdateStatus();}}
     }

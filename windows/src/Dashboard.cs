@@ -13,19 +13,24 @@ internal sealed partial class HistoryView {
         using(var image=Image.FromStream(stream)){
             g.SmoothingMode=SmoothingMode.AntiAlias;
             g.InterpolationMode=InterpolationMode.HighQualityBicubic;
-            var deep=Color.FromArgb(24,37,103);
-            var sky=Color.FromArgb(47,66,171);
+            var deep=Color.FromArgb(18,32,77);
+            var sky=Color.FromArgb(53,74,172);
             using(var grad=new LinearGradientBrush(area,deep,sky,0f))g.FillRectangle(grad,area);
             // Reuse the embedded portrait at its native aspect ratio.
-            var box=Ui.Rect(515,-316,485,728);
+            var box=Ui.Rect(417,-408,583,875);
             g.DrawImage(image,box);
-            var blend=Ui.Rect(510,0,222,136);
-            using(var fade=new LinearGradientBrush(blend,Color.FromArgb(36,52,138),Color.FromArgb(0,sky),0f))
+            var blend=Ui.Rect(414,0,251,136);
+            using(var fade=new LinearGradientBrush(blend,Color.FromArgb(36,54,126),Color.FromArgb(0,sky),0f))
             {
-                var start=Color.FromArgb(36,52,138);
+                var start=Color.FromArgb(32,49,117);
                 fade.InterpolationColors=new ColorBlend{
                     Colors=new[]{start,start,Color.FromArgb(0,start)},Positions=new[]{0f,.06f,1f}};
                 fade.WrapMode=WrapMode.TileFlipX;g.FillRectangle(fade,blend);
+            }
+            // Edge vignette keeps the campus visible between the two surfaces.
+            var edge=Ui.Rect(635,0,365,136);
+            using(var veil=new LinearGradientBrush(edge,Color.FromArgb(0,15,26,70),Color.FromArgb(115,15,26,70),0f)){
+                veil.WrapMode=WrapMode.TileFlipX;g.FillRectangle(veil,edge);
             }
             using(var pen=new Pen(Color.FromArgb(34,214,231,255),Ui.Scale)){
                 g.DrawArc(pen,Ui.Rect(285,-201,472,329),10,94);
@@ -37,7 +42,7 @@ internal sealed partial class HistoryView {
                 using(var brush=new SolidBrush(Color.FromArgb(rnd.Next(38,176),Color.White)))
                     g.FillEllipse(brush,Ui.Px(rnd.Next(367,688)),Ui.Px(rnd.Next(4,133)),s,s);
             }
-            Ui.Symbol(g,"orbit",Ui.Px(543),Ui.Px(38),Ui.Px(28),Color.FromArgb(178,235,242,255));
+            Ui.Symbol(g,"orbit",Ui.Px(526),Ui.Px(25),Ui.Px(25),Color.FromArgb(178,235,242,255));
         }
         return banner;
     }
@@ -53,9 +58,49 @@ internal sealed partial class HistoryView {
         Ui.Fill(g,Ui.Rect(59,97,37,37),18,c);
         Ui.Symbol(g,status.Level==0?"check":"warning",Ui.Px(66),Ui.Px(104),Ui.Px(23),Color.FromArgb(23,48,107));
         Ui.DrawText(g,status.Headline,title,Ui.Rect(117,85,498,51),Color.White);
-        Ui.DrawText(g,status.Subtitle,text,Ui.Rect(118,131,515,28),Color.FromArgb(234,240,255));
+        Ui.DrawText(g,status.Subtitle,text,Ui.Rect(118,131,478,28),Color.FromArgb(234,240,255));
         Ui.Symbol(g,"clock",Ui.Px(118),Ui.Px(169),Ui.Px(14),Color.FromArgb(191,209,252));
         Ui.DrawText(g,status.Foot,small,Ui.Rect(140,163,466,27),Color.FromArgb(207,220,255));
+    }
+    // A keyboard-accessible entry to the same period as the three totals.
+    // Draw the real banner crop under it to avoid transparency seams in WinForms.
+    sealed class DayPanel:Button {
+        internal HistoryView Owner;
+        bool hover;
+        internal DayPanel(){
+            Text="今日详情";AccessibleName="查看今日异常时段与恢复详情";
+            FlatStyle=FlatStyle.Flat;FlatAppearance.BorderSize=0;Cursor=Cursors.Hand;
+            SetStyle(ControlStyles.UserPaint|ControlStyles.AllPaintingInWmPaint|ControlStyles.OptimizedDoubleBuffer,true);
+        }
+        protected override void OnMouseEnter(EventArgs e){hover=true;Invalidate();base.OnMouseEnter(e);}
+        protected override void OnMouseLeave(EventArgs e){hover=false;Invalidate();base.OnMouseLeave(e);}
+        protected override void OnPaint(PaintEventArgs e){
+            var view=Owner;
+            if(view==null || view.closing || view.art==null || view.activity==null)return;
+            var g=e.Graphics;
+            g.DrawImageUnscaled(view.art,Ui.Px(Side+28)-Left,Ui.Px(70)-Top);
+            Ui.Box(g,ClientRectangle,13,Color.FromArgb(hover?232:210,18,35,79),Color.FromArgb(hover?155:64,Color.White));
+            var subtle=Color.FromArgb(209,224,255);
+            var day=view.activity.Today;
+            Ui.Symbol(g,"pulse",Ui.Px(15),Ui.Px(13),Ui.Px(17),Color.FromArgb(119,245,218));
+            Ui.DrawText(g,"今日概况",view.bold,Ui.Rect(39,8,72,26),Color.White);
+            string date=view.activity.Now.ToString("MM / dd",CultureInfo.InvariantCulture);
+            Ui.DrawText(g,view.incomplete?"部分数据":date,view.small,Ui.Rect(111,8,87,26),subtle);
+            Ui.DrawText(g,"详情",view.small,Ui.Rect(258,8,31,26),subtle);
+            Ui.Symbol(g,"right",Ui.Px(286),Ui.Px(15),Ui.Px(13),subtle);
+            string[] captions={"异常时段","估计时长","自动重连"};
+            string[] values={day.Count>0?day.Events.Count+" 段":"—",day.Span,day.Count>0?day.Logins+" 次":"—"};
+            int[] widths={94,123,96};
+            int x=0;
+            for(int i=0;i<3;i++){
+                if(i!=0)using(var line=new Pen(Color.FromArgb(52,Color.White)))
+                    g.DrawLine(line,Ui.Px(x),Ui.Px(49),Ui.Px(x),Ui.Px(87));
+                Ui.DrawText(g,values[i],view.value,Ui.Rect(x,39,widths[i],32),Color.White,true);
+                Ui.DrawText(g,captions[i],view.small,Ui.Rect(x,70,widths[i],23),subtle,true);
+                x+=widths[i];
+            }
+            if(Focused && ShowFocusCues)ControlPaint.DrawFocusRectangle(g,Rectangle.Inflate(ClientRectangle,-6,-6),Color.White,Ui.Surface);
+        }
     }
     void Metric(Graphics g,int index,string symbol,string caption,string result,Color tint){
         int x=28+253*index;

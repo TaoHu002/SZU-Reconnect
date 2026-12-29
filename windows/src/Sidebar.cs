@@ -74,7 +74,7 @@ internal sealed partial class HistoryView {
         home.AccessibleDescription=full?"":"当前页面";history.AccessibleDescription=full?"当前页面":"";
         SuspendLayout();
         try{
-            byHour.Visible=byCheck.Visible=!full;
+            daily.Visible=byHour.Visible=byCheck.Visible=!full;
             search.Visible=full;resetSearch.Visible=false;
             bool clear=search.TextLength!=0;
             if(clear)search.Clear();
@@ -130,6 +130,19 @@ internal sealed partial class HistoryView {
         Ui.DrawText(g,"v"+Campus.Version,small,Ui.Rect(65,39,105,23),Ui.Muted);
         Ui.DrawText(g,"网络",small,Ui.Rect(29,75,124,22),Ui.Muted);
         Ui.DrawText(g,"工具",small,Ui.Rect(29,221,124,22),Ui.Muted);
+        if(protection!=null){
+            var p=protection;
+            Color tone=!p.Available||!p.Enabled?Ui.Muted:p.Cooling||!p.Verified?Ui.Amber:Ui.Green;
+            Ui.Box(g,Ui.Rect(15,394,162,151),14,Ui.Canvas,Ui.Edge);
+            Ui.Symbol(g,"shield",Ui.Px(29),Ui.Px(410),Ui.Px(18),Ui.Blue);
+            Ui.DrawText(g,"保护性重登",bold,Ui.Rect(54,405,108,28),Ui.Ink);
+            Ui.Fill(g,Ui.Rect(31,447,7,7),4,tone);
+            Ui.DrawText(g,p.Badge,mini,Ui.Rect(45,437,116,27),tone);
+            Ui.DrawText(g,p.Advice,small,Ui.Rect(29,460,144,24),Ui.HintInk);
+            using(var line=new Pen(Ui.Edge))g.DrawLine(line,Ui.Px(29),Ui.Px(491),Ui.Px(162),Ui.Px(491));
+            Ui.DrawText(g,"本机凭据验证",small,Ui.Rect(29,495,139,22),Ui.Muted);
+            Ui.DrawText(g,p.Credential,bold,Ui.Rect(29,515,139,23),Ui.Ink);
+        }
         if(standalone){
             Ui.DrawText(g,"外观",small,Ui.Rect(26,625,58,26),Ui.Muted);
             string name=Ui.Mode=="dark"?"深色":Ui.Mode=="light"?"浅色":"跟随系统";

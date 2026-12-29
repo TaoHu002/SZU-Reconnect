@@ -11,6 +11,8 @@
 - 打开新版本只会显示状态。要更新已安装的后台任务，请在有人值守时重新选择网卡、填写凭据并授权保存。使用相同凭据会保留原有的暂停状态或等待时间。若提示钥匙串权限问题，请用原版本移除任务后再配置。
 - 升级前可先运行“立即检测”。旧版后台只记录认证状态，界面不会将旧数据当作外网正常的依据。
 
+![Mac 设置与后台状态，使用模拟数据](docs/preview.png)
+
 ## 安装
 
 1. [下载 macOS 通用 DMG](https://github.com/TaoHu002/SZU-Reconnect/releases/download/v1.5.0/SZU-Reconnect-macOS-1.5.0.dmg)。支持 macOS 13 或更高版本，适用于 Apple 芯片和 Intel Mac。

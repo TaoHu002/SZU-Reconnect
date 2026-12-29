@@ -2,7 +2,7 @@ using System;
 using System.Globalization;
 using System.Text.RegularExpressions;
 
-// The 4-column status file is the only writable durable state for the worker.
+// The 4-column status file stores the ordinary login retry schedule.
 // Legacy value 3 means manual intervention, even on a subsequent DNS/adapter
 // error. Never reinterpret it as a retry timer during an in-place upgrade.
 // 4..7 are new backoff stages, not a count of credential errors.
@@ -67,9 +67,9 @@ internal static class LoginResult {
     internal static LoginReply? ProtectedReason(string text){
         if(Has(text,"验证码|人机验证|二次验证|扫码|动态口令|captcha|two.factor|verification.code|\\botp\\b"))
             return LoginReply.Verification;
-        if(Has(text,"频繁|过于频密|次数过多|上限|登录受限|多次失败|次数超限|并发|终端数|超出限制|too.many|rate.limit|throttl|concurrent|exceed"))
+        if(Has(text,"频繁|过于频密|次数过多|上限|登录受限|多次失败|次数超限|并发|(?<![0-9])429(?![0-9])|终端数|超出限制|too.many|rate.limit|throttl|concurrent|exceed"))
             return LoginReply.Limited;
-        if(Has(text,"密码|口令|用户(?:名)?不(?:存在|正确)|欠费|余额不足|冻结|锁定|被锁|停用|禁用|停机|已过期|password|credential|invalid.user|unknown.user|user.not.found|account.error|disabled|locked|frozen|insufficient.balance|E2531|E2553"))
+        if(Has(text,"密码|口令|用户(?:名)?不(?:存在|正确)|欠费|余额不足|冻结|锁定|被锁|停用|禁用|停机|已过期|password|credential|invalid.user|unknown.user|user.not.found|account.error|disabled|locked|frozen|insufficient.balance|E2531|E2553|账号错误|帐号错误|账户错误"))
             return LoginReply.Account;
         return null;
     }
@@ -77,15 +77,21 @@ internal static class LoginResult {
         string text=error+" "+result+" "+details;
         var denied=ProtectedReason(text);
         if(denied.HasValue)return denied.Value;
-        if(Has(text,"timeout|timed.out|unavailable|temporar|busy|try.again.later|network.error|服务繁忙|系统繁忙|服务器忙|暂时不可用|超时|稍后再试"))
+        if(Has(text,"auth.failed|login.failed"))return LoginReply.Account;
+        if(Has(text,"timeout|timed.out|unavailable|temporar|busy|network.error|服务繁忙|系统繁忙|服务器忙|暂时不可用|超时"))
             return LoginReply.Temporary;
-        if(Has(text,"认证失败|帐号错误|账号错误|账户错误|login.failed|auth.failed"))return LoginReply.Account;
+        if(Has(text,"认证失败|login_error"))return LoginReply.Account;
+        if(Has(text,"try.again.later|稍后再试"))return LoginReply.Temporary;
         if(Has(result,"^(fail|failed|error|denied)$"))return LoginReply.Denied;
         if(Has(error,"^(ok|success|ip_already_online_error)$") ||
            (string.IsNullOrWhiteSpace(error) && Has(result,"^(ok|success|login_ok)$")))
             return LoginReply.Accepted;
         // Do not automatically repeat an unrecognized explicit refusal.
         return string.IsNullOrWhiteSpace(text)?LoginReply.Unknown:LoginReply.Denied;
+    }
+    internal static bool ConfirmedLogin(string error,string res){
+        return Has(error,"^(ok|success)$") && (string.IsNullOrEmpty(res) || Has(res,"^(ok|success|login_ok)$")) ||
+               string.IsNullOrEmpty(error) && Has(res,"^(ok|success|login_ok)$");
     }
     internal static LoginReply Http(int status){
         if(status==429)return LoginReply.Limited;

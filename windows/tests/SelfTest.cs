@@ -233,7 +233,7 @@ internal partial class SelfTest {
     public static int Main(){
         try{
             Protocol();Adapters();Cycles();Changes();Limits();Severity();Log();Upgrades();
-            StatusFiles();Sources();ViewsAndPrivacy();OverviewCases();RemoteCases();RecoveryScenarios();TransportScenarios();OutageScenarios();
+            StatusFiles();Sources();ViewsAndPrivacy();OverviewCases();RemoteCases();RecoveryScenarios();TransportScenarios();OutageScenarios();GuardCases();
             Console.WriteLine("Offline checks passed: "+tests);return 0;
         }catch(Exception e){
             Console.Error.WriteLine(e);return 1;

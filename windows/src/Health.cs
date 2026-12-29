@@ -63,7 +63,7 @@ internal sealed class Health {
         if(!Offline)return 44;
         if(A.StartsWith("DNS",StringComparison.Ordinal) && B.StartsWith("DNS",StringComparison.Ordinal))return 41;
         if(Route=="其他网卡"||Route=="无路由"||Route=="路径不同")return 42;
-        if(A=="TLS 异常"||B=="TLS 异常"||A=="响应异常"||B=="响应异常")return 43;
+        if(A=="响应超时"||B=="响应超时"||A=="TLS 异常"||B=="TLS 异常"||A=="响应异常"||B=="响应异常")return 43;
         return 40;
     }
     internal int UnknownCode(int code){
@@ -166,7 +166,15 @@ internal sealed class Health {
                 response.StartsWith("HTTP/1.0 200 ",StringComparison.Ordinal)) &&
                 response.Substring(separator+4).IndexOf("<body>Success</body>",StringComparison.OrdinalIgnoreCase)>=0;
     }
-    sealed class Answer {internal volatile string Status="DNS 超时", Route=Skip;}
+    internal sealed class Answer {
+        internal volatile string Status="DNS 超时", Route=Skip;
+        internal void Add(string status,string route){
+            if(Status==Good)return;
+            if(status==Good){Route=route;Status=status;return;}
+            Route=Route==Skip?route:Route==route?route:"路径不同";
+            if(Status=="DNS 超时" || Status==Timeout || status=="TLS 异常")Status=status;
+        }
+    }
     internal static string PathTo(IPAddress addr,int localIndex){
         try{
             uint index;
@@ -216,21 +224,24 @@ internal sealed class Health {
                 answer.Route=PathTo(addresses[0],index);
                 answer.Status="DNS 异常";return;
             }
+            // Publish a timeout only after every selected address completed.
+            // A canceled, partial round has no evidentiary value for logout.
+            var combined=new Answer();
+            if(addresses.Any(x=>!PublicPeer(x)))combined.Add("DNS 异常",Skip);
             foreach(var target in targets){
                 int remaining=ProbeBudget-(int)clock.ElapsedMilliseconds;
                 if(cancel.IsCancellationRequested || remaining<150)return;
-                answer.Status=Timeout;
-                answer.Route=PathTo(target,index);
-                try{
-                    string status=Fetch(ip,target,host,path,first,cancel,clock);
-                    if(cancel.IsCancellationRequested || clock.ElapsedMilliseconds>=ProbeBudget)return;
-                    answer.Status=status;
-                    if(status==Good)return;
-                }catch(Exception e){
-                    if(cancel.IsCancellationRequested || clock.ElapsedMilliseconds>=ProbeBudget)return;
-                    answer.Status=Failure(e);
-                }
+                string route=PathTo(target,index);
+                string status;
+                try{status=Fetch(ip,target,host,path,first,cancel,clock);}
+                catch(Exception e){status=Failure(e);}
+                if(cancel.IsCancellationRequested || clock.ElapsedMilliseconds>=ProbeBudget)return;
+                if(route!=PathTo(target,index))route="路径不同";
+                combined.Add(status,route);
+                if(combined.Status==Good)break;
             }
+            answer.Route=combined.Route;
+            answer.Status=combined.Status;
         }catch(Exception e){if(!cancel.IsCancellationRequested)answer.Status=Failure(e);}
     }
     static string Fetch(string ip,IPAddress target,string host,string path,bool first,
@@ -244,27 +255,31 @@ internal sealed class Health {
                 var ar=tcp.BeginConnect(target,443,null,null);
                 using(var wait=ar.AsyncWaitHandle){if(!wait.WaitOne(Math.Min(2200,remaining)))return Timeout;}
                 tcp.EndConnect(ar);
-                if(cancel.IsCancellationRequested || clock.ElapsedMilliseconds>=ProbeBudget)return Timeout;
-                using(var ssl=new SslStream(tcp.GetStream(),false)){
-                    ssl.ReadTimeout=ssl.WriteTimeout=Math.Min(2600,remaining);
-                    ssl.AuthenticateAsClient(host,null,SslProtocols.Tls12,ServicePointManager.CheckCertificateRevocationList);
-                    if(cancel.IsCancellationRequested || clock.ElapsedMilliseconds>=ProbeBudget)return Timeout;
-                    byte[] req=Encoding.ASCII.GetBytes("GET "+path+" HTTP/1.1\r\nHost: "+host+
-                        "\r\nUser-Agent: SZUReconnect/"+typeof(Health).Assembly.GetName().Version.ToString(2)+
-                        "\r\nAccept-Encoding: identity\r\nConnection: close\r\n\r\n");
-                    ssl.Write(req,0,req.Length);
-                    byte[] bytes=new byte[8192];int used=0;
-                    while(used<bytes.Length){
-                        if(cancel.IsCancellationRequested || clock.ElapsedMilliseconds>=ProbeBudget)return Timeout;
-                        int n=ssl.Read(bytes,used,bytes.Length-used);
-                        if(n==0)break;
-                        used+=n;
-                        var data=Encoding.ASCII.GetString(bytes,0,used);
-                        if(Matches(first,data))return Good;
-                        if(first && data.Contains("\r\n\r\n"))break;
+                // A completed TCP handshake is evidence of connectivity even
+                // when HTTPS subsequently times out. Never count it as silence.
+                try{
+                    if(cancel.IsCancellationRequested || clock.ElapsedMilliseconds>=ProbeBudget)return "响应超时";
+                    using(var ssl=new SslStream(tcp.GetStream(),false)){
+                        ssl.ReadTimeout=ssl.WriteTimeout=Math.Min(2600,remaining);
+                        ssl.AuthenticateAsClient(host,null,SslProtocols.Tls12,ServicePointManager.CheckCertificateRevocationList);
+                        if(cancel.IsCancellationRequested || clock.ElapsedMilliseconds>=ProbeBudget)return "响应超时";
+                        byte[] req=Encoding.ASCII.GetBytes("GET "+path+" HTTP/1.1\r\nHost: "+host+
+                            "\r\nUser-Agent: SZUReconnect/"+typeof(Health).Assembly.GetName().Version.ToString(2)+
+                            "\r\nAccept-Encoding: identity\r\nConnection: close\r\n\r\n");
+                        ssl.Write(req,0,req.Length);
+                        byte[] bytes=new byte[8192];int used=0;
+                        while(used<bytes.Length){
+                            if(cancel.IsCancellationRequested || clock.ElapsedMilliseconds>=ProbeBudget)return "响应超时";
+                            int n=ssl.Read(bytes,used,bytes.Length-used);
+                            if(n==0)break;
+                            used+=n;
+                            var data=Encoding.ASCII.GetString(bytes,0,used);
+                            if(Matches(first,data))return Good;
+                            if(first && data.Contains("\r\n\r\n"))break;
+                        }
+                        return "响应异常";
                     }
-                    return "响应异常";
-                }
+                }catch(Exception e){if(Failure(e)==Timeout)return "响应超时";throw;}
             }
         }
     }
@@ -278,11 +293,13 @@ internal sealed class Health {
             var cancel=stop.Token;
             var t1=Task.Run(()=>Probe(a,true,ip,index,fresh,clock,cancel));
             var t2=Task.Run(()=>Probe(b,false,ip,index,fresh,clock,cancel));
+            bool complete=false;
             try{
-                Task.WaitAll(new Task[]{t1,t2},Math.Max(0,ProbeBudget-(int)clock.ElapsedMilliseconds));
+                complete=Task.WaitAll(new Task[]{t1,t2},Math.Max(0,ProbeBudget-(int)clock.ElapsedMilliseconds));
             }finally{stop.Cancel();}
+            A=complete || t1.IsCompleted?a.Status:"探测未完成";
+            B=complete || t2.IsCompleted?b.Status:"探测未完成";
         }
-        A=a.Status;B=b.Status;
         Route=a.Route==Skip?b.Route:b.Route==Skip||b.Route==a.Route?a.Route:"路径不同";
     }
     internal static string UserProxy(){

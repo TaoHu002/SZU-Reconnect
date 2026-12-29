@@ -28,11 +28,25 @@ internal static class Recovery {
         return h.OnlineCode(submitted);
     }
 
-    static int Pause(IRecoverySteps session,Health h,RetryState retry){
+    internal static int Pause(IRecoverySteps session,Health h,RetryState retry){
         retry.Pause(session.Utc);
         h.Note("暂停提交");
         session.Save(23);
         return 23;
+    }
+    internal static int Defer(IRecoverySteps session,Health h,RetryState retry,int status,bool preflight){
+        long start=session.Utc;
+        if(retry.Gate(start)!=0)return retry.Gate(start);
+        if(preflight)retry.Attempts=Math.Max(retry.Attempts,GuardState.Current().FailStage);
+        retry.Reserve(start);
+        if(preflight && !GuardState.Backoff(retry.Attempts))h.Note("保护状态异常");
+        h.Note("预检未通过，间隔 "+RetryState.Interval(retry.Attempts)+" 分钟");
+        return status;
+    }
+    internal static int Rejected(IRecoverySteps session,Health h,RetryState retry,LoginReply issue,bool preflight){
+        h.Note(LoginResult.Label(issue));
+        if(LoginResult.Stops(issue)){h.Note("预检受限");return Pause(session,h,retry);}
+        return Defer(session,h,retry,13,preflight);
     }
     static int WaitForRetry(IRecoverySteps session,Health h,int gate){
         h.Note(gate==23?"等待人工验证":"按间隔等待重试");
@@ -50,10 +64,15 @@ internal static class Recovery {
         if(session.Budget<16000)return 47;
         string source=session.Address;
         if(!session.Stable())return Cycle.Changed(h);
-        string zone=session.CheckSite();
+        string zone;
+        try{zone=session.CheckSite();}
+        catch(PortalHttpException http){return Rejected(session,h,retry,LoginResult.Http(http.StatusCode),false);}
+        catch(Exception){return Defer(session,h,retry,13,false);}
         if(string.IsNullOrEmpty(zone))return 14;
         session.Wait(1600);
-        int check=session.Probe();
+        int check;
+        try{check=session.Probe();}
+        catch(PortalHttpException http){return Rejected(session,h,retry,LoginResult.Http(http.StatusCode),false);}
         if(check!=10 && !session.Stable())return Cycle.Changed(h);
         if(!Cycle.Confirmed(check,source,session.Address)){
             h.Note("二次确认未通过，未提交");
@@ -63,11 +82,10 @@ internal static class Recovery {
         int prepared;
         try{prepared=session.Prepare(zone);}
         catch(PortalHttpException http){
-            var issue=LoginResult.Http(http.StatusCode);
-            h.Note(LoginResult.Label(issue));
-            return LoginResult.Stops(issue)?Pause(session,h,retry):13;
-        }
+            return Rejected(session,h,retry,LoginResult.Http(http.StatusCode),false);
+        }catch(Exception){return Defer(session,h,retry,13,false);}
         if(prepared==23)return Pause(session,h,retry);
+        if(prepared==13 || prepared==14)return Defer(session,h,retry,prepared,false);
         if(prepared!=0)return prepared;
         if(!session.Stable())return Cycle.Changed(h);
         if(session.Budget<6000)return 47;
@@ -102,7 +120,13 @@ internal static class Recovery {
             if(session.Budget<wait+1400)break;
             if(i==1)h.Note("延迟复查");
             session.Wait(wait);
-            check=session.Probe();
+            try{check=session.Probe();}
+            catch(PortalHttpException http){
+                var issue=LoginResult.Http(http.StatusCode);
+                h.Note(LoginResult.Label(issue));
+                if(LoginResult.Stops(issue))return Pause(session,h,retry);
+                check=13;break;
+            }
             if(check==0 || check==10)return AfterProbe(session,h,check,true);
             if(!session.Stable())return Cycle.Changed(h);
         }

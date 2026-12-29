@@ -10,6 +10,7 @@ using System.Windows.Forms;
 // A normal, unprivileged window. Background ticks run in separate processes.
 internal sealed partial class HistoryView : Form {
     internal const int WidthAt96=Side+1056,HeightAt96=738;
+    readonly DayPanel daily=new DayPanel();
     readonly Timer timer=new Timer{Interval=4000};
     readonly ToolTip tip=new ToolTip{InitialDelay=250,ReshowDelay=100,AutoPopDelay=13000};
     readonly ActionButton settings=new ActionButton("tool","连接设置","sliders");
@@ -36,6 +37,7 @@ internal sealed partial class HistoryView : Form {
     List<Reading> data=new List<Reading>(),rows=new List<Reading>();
     Activity activity;
     Overview status;
+    GuardInfo protection;
 
     internal HistoryView(Adapter adapter){
         selected=adapter;
@@ -60,6 +62,10 @@ internal sealed partial class HistoryView : Form {
         art=MakeArt();
         Place(upgrade,735,17,158,38,bold,3);
         Place(test,909,17,119,38,bold,0);
+        daily.Owner=this;
+        Place(daily,699,85,313,106,bold,21);
+        daily.Click+=delegate{ShowReport(true);};
+        tip.SetToolTip(daily,"从本机今日零时起汇总。按连续异常估算时长，跳过记录空白。点击查看时间和恢复结果。");
         Place(byHour,855,310,66,28,mini,4);
         Place(byCheck,924,310,84,28,mini,5);
         Place(period,624,434,144,34,bold,6);
@@ -124,6 +130,8 @@ internal sealed partial class HistoryView : Form {
            (now-activity.Now).Duration().TotalSeconds>30){
             Hover(-1);
             activity=new Activity(data,now);
+            daily.AccessibleDescription=activity.Today.Summary;
+            daily.Invalidate();
         }
         bool installedHere=Campus.Installed;
         installed=installedHere?Campus.InstalledVersion():"";
@@ -137,11 +145,14 @@ internal sealed partial class HistoryView : Form {
         var current=StateFile.Current();
         status=Overview.Describe(installedHere,installed,current,data.FirstOrDefault(),now,now.ToUniversalTime());
         status.ShowCause(current,data);
+        protection=new GuardInfo(installedHere,installed,GuardState.Current(),now);
+        protection.Explain(status);
+        settings.AccessibleDescription=protection.Summary;
         // A status update can race an append. Retry on the next refresh even
         // when the file timestamp did not advance (e.g. a transient lock).
         if(status.Item==null && current!=null && !current.Stale(now) && installed!="1.1.0.0")
             refreshed=DateTime.MinValue;
-        AccessibleDescription=status.Headline+"  "+status.Subtitle+"  "+status.Foot;
+        AccessibleDescription=status.Headline+"  "+status.Subtitle+"  "+status.Foot+"  "+protection.Summary;
         if(reload)UpdateTable(true);
         Invalidate();
     }
@@ -217,12 +228,13 @@ internal sealed partial class HistoryView : Form {
         }catch{if(!closing)MessageBox.Show(this,"未能完成远程自检，请稍后再试。");}
         finally{if(!closing){remote.Text="远程自检";SetBusy(false);}}
     }
-    void ShowReport(){
+    void ShowReport(bool today=false){
         if(activity==null)return;
         Reload(false);
         var snapshot=activity;
         string prefix=incomplete?"注意，部分历史文件暂时无法读取，以下统计仅覆盖已读取的记录。\r\n":"";
-        using(var dialog=new ReportDialog(prefix+snapshot.Report(data,hour),hour!=""))dialog.ShowDialog(this);
+        if(protection!=null)prefix+=protection.Summary+"（当前设置）\r\n";
+        using(var dialog=new ReportDialog(prefix+snapshot.Report(data,today?"":hour,today),hour!="",today))dialog.ShowDialog(this);
     }
     protected override void Dispose(bool disposing){
         if(disposing){
