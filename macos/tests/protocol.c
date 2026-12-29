@@ -53,10 +53,10 @@ int main(void){
     memcpy(longBody+MaxBody,"\n200",4);
     assert(replyOK(longBody,MaxBody+4,200));
     assert(!replyOK(longBody,MaxBody+5,200));
-    assert(httpStatus((const uint8_t *)"html\n429",8)==429);
-    assert(!httpStatus((const uint8_t *)"x\n40x",5));
-    assert(!httpStatus(NULL,0));
-    assert(!httpStatus(longBody,MaxBody+5));
+    assert(szuHttpStatus((const uint8_t *)"html\n429",8)==429);
+    assert(!szuHttpStatus((const uint8_t *)"x\n40x",5));
+    assert(!szuHttpStatus(NULL,0));
+    assert(!szuHttpStatus(longBody,MaxBody+5));
     assert(transportCode(0,429)==44 && transportCode(28,403)==44);
     assert(transportCode(0,401)==44 && transportCode(0,503)==45);
     assert(transportCode(6,0)==45 && transportCode(28,0)==45);

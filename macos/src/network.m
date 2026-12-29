@@ -83,7 +83,7 @@ static NSString *fetch(NSString *ip,NSString *url,int expected){
     [reader closeFile];[task waitUntilExit];
     if(!wrote)return nil;
     transfer=[task terminationStatus];
-    httpCode=httpStatus(bytes,used);
+    httpCode=szuHttpStatus(bytes,used);
     if(transfer||!replyOK(bytes,used,expected))return nil;
     return STR([NSData dataWithBytes:bytes length:used-Trailer]);
 }

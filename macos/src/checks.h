@@ -40,7 +40,7 @@ static inline int wanCode(int a,int b,int afterLogin){
     if(a==CheckDNS || b==CheckDNS)return 41;
     return 42;
 }
-static inline int httpStatus(const uint8_t *p,size_t n){
+static inline int szuHttpStatus(const uint8_t *p,size_t n){
     if(!p || n<Trailer || n>MaxBody+Trailer || p[n-4]!='\n')return 0;
     int v=0;
     for(size_t i=n-3;i<n;i++){
