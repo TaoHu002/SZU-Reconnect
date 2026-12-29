@@ -56,6 +56,9 @@ int main(void){
         assert(authResponse(@{@"ecode":NUM(429)})==44);
         assert(authResponse(@{@"error":@"not_online_error"})==0);
         assert(authResponse(@{@"error":@"ok"})==0);
+        assert(authResponse(@{@"error":@"login_error",@"msg":@"认证失败，请稍后再试"})==44);
+        assert(authResponse(@{@"msg":@"登录过于频繁"})==44);
+        assert(authResponse(@{@"msg":@"认证失败，服务器超时"})==45);
         puts("State, reconfiguration and refusal classification tests passed.");
         return 0;
     }

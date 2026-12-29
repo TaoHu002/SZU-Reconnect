@@ -63,16 +63,20 @@ static inline NSDictionary *decode(NSData *data){
 // public status file. Credential and rate-limit messages take precedence.
 static inline int authResponse(NSDictionary *reply){
     if(!reply)return 0;
-    NSString *why=F(@"%@ %@ %@ %@ %@ %@",GET(reply,@"error"),GET(reply,@"error_msg"),
-                   GET(reply,@"res"),GET(reply,@"ecode"),GET(reply,@"message"),GET(reply,@"suc_msg"));
+    NSString *why=F(@"%@ %@ %@ %@ %@ %@ %@",GET(reply,@"error"),GET(reply,@"error_msg"),
+                   GET(reply,@"res"),GET(reply,@"ecode"),GET(reply,@"message"),GET(reply,@"suc_msg"),GET(reply,@"msg"));
     NSString *patterns[]={
-        @"(?i)(密码|验证码|欠费|冻结|锁定|被锁|禁用|受限|过于频繁|频繁登录|次数过多|已达上限|用户不存在|password|captcha|locked|disabled|frozen|too many|rate.?limit|\\b429\\b|E2531|E2553)",
-        @"(?i)(服务繁忙|系统繁忙|服务不可用|连接超时|server busy|service unavailable|gateway timeout|timed? ?out)"
+        @"(?i)(密码|验证码|欠费|冻结|锁定|被锁|禁用|受限|频繁|次数过多|次数超限|并发|已达上限|用户不存在|二次验证|人机验证|扫码|动态口令|账号错误|帐号错误|password|captcha|locked|disabled|frozen|too many|rate.?limit|\\b429\\b|E2531|E2553)",
+        @"(?i)(服务繁忙|系统繁忙|服务不可用|服务器超时|连接超时|server busy|service unavailable|gateway timeout|timed? ?out)"
     };
     for(int i=0;i<2;i++){
         NSRegularExpression *re=[NSRegularExpression regularExpressionWithPattern:patterns[i] options:0 error:NULL];
         if([re firstMatchInString:why options:0 range:NSMakeRange(0,[why length])])return 44+i;
     }
+    NSRegularExpression *denial=[NSRegularExpression regularExpressionWithPattern:
+        @"(?i)(认证失败|登录失败|login_error|login.failed|auth.failed|invalid.user|verification.code|too.many|\\botp\\b)"
+        options:0 error:NULL];
+    if([denial firstMatchInString:why options:0 range:NSMakeRange(0,[why length])])return 44;
     return 0;
 }
 static inline NSDictionary *state(void){

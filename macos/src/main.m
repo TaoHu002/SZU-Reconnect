@@ -125,6 +125,10 @@ static NSString *stamp(long long value){
         styleMask:NSWindowStyleMaskTitled|NSWindowStyleMaskClosable|NSWindowStyleMaskMiniaturizable backing:NSBackingStoreBuffered defer:NO];
     [window setTitle:@"SZU Reconnect"];[window setReleasedWhenClosed:NO];[window setDelegate:self];
     [window setBackgroundColor:[NSColor windowBackgroundColor]];root=[window contentView];
+    // The window backdrop is not part of a cached content-view image.
+    // Draw a real, appearance-aware surface underneath controls and labels.
+    NSColor *surface=[NSColor windowBackgroundColor];
+    [self panel:box(399,0,501,600) fill:surface line:surface radius:0];
     NSImageView *scene=[[NSImageView alloc] initWithFrame:box(0,0,400,600)];
     [scene setImageScaling:1];
     NSString *path=[[NSBundle mainBundle] pathForResource:@"campus-night" ofType:@"png"];

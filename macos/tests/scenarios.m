@@ -37,6 +37,8 @@ NSDictionary *secrets(void){
 static NSDictionary *api(NSString *ip,NSString *op,NSArray *params){
     assert(EQ(ip,@"192.0.2.1"));
     if(EQ(op,@"get_challenge")){
+        if(signalOnChallenge==1)return @{@"challenge":@"broken"};
+        if(signalOnChallenge==2)return @{@"error":@"unrecognized-denial"};
         authSignal=signalOnChallenge;
         return @{@"challenge":@"0123456789abcdef0123456789abcdef",@"client_ip":ip};
     }
@@ -80,6 +82,12 @@ int main(void){
         assert(checkOnce(fresh)==45&&submissions==1&&!VAL(saved,@"attempts")&&VAL(saved,@"stage")==1);
         prepare(11,11,11,0,0);
         assert(checkOnce(saved)==21&&!keyReads&&!submissions);
+        prepare(11,11,11,0,0);
+        signalOnChallenge=1;
+        assert(checkOnce(fresh)==45&&!submissions&&VAL(saved,@"stage")==1);
+        prepare(11,11,11,0,0);
+        signalOnChallenge=2;
+        assert(checkOnce(fresh)==44&&!submissions);
         prepare(11,11,11,0,0);
         signalOnChallenge=44;
         assert(checkOnce(fresh)==44&&!submissions);

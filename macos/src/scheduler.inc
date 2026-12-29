@@ -67,9 +67,14 @@ static int checkOnce(NSDictionary *old){
     NSDictionary *challenge=api(ip,@"get_challenge",@[@"username",u]);
     NSString *token=textval(challenge,@"challenge"),*match=textval(challenge,@"client_ip");
     char h[33],info[8192],sum[41];
-    if(authSignal||!boundedText(token) ||
+    if(authSignal)return observed(14,nic,ip);
+    if(!EQ(address(nic),ip))return report(10);
+    NSString *err=textval(challenge,@"error");
+    if(([err length] && !EQ(err,@"ok") && !EQ(err,@"success")) || EQ(textval(challenge,@"res"),@"fail"))
+        return stopLogin(44);
+    if(!boundedText(token) ||
        (GET(challenge,@"client_ip")&&![GET(challenge,@"client_ip") isKindOfClass:[NSString class]]) ||
-       ([match length]&&!EQ(match,ip)) || !login_fields(UTF(u),UTF(pw),UTF(ip),UTF(ac),UTF(token),h,info,sum))return observed(14,nic,ip);
+       ([match length]&&!EQ(match,ip)) || !login_fields(UTF(u),UTF(pw),UTF(ip),UTF(ac),UTF(token),h,info,sum))return waitForService();
     if(!EQ(address(nic),ip))return report(10);
     // Persist a conservative attempt before sending credentials. An
     // interrupted third submission must not turn into a fourth on restart.
