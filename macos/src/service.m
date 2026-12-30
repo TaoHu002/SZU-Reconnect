@@ -126,7 +126,8 @@ static int configure(const char *socketPath){
        (!oldStatus&&!access(STATUS,F_OK)))return 14;
     NSDictionary *previous=decode(oldCred);
     BOOL same=oldCred && EQ(textval(previous,@"user"),user) && EQ(textval(previous,@"password"),pw);
-    NSData *nextStatus=resetState(decode(oldStatus),same);
+    BOOL enabled=integerField(config,@"protect")&&VAL(config,@"protect")==1;
+    NSData *nextStatus=configuredState(decode(oldStatus),same,[oldNIC isEqualToData:DATA(nic)],enabled);
     if(!validState(decode(nextStatus)))return 14;
     int code=13;
     if(!item(NO,v,NULL)){

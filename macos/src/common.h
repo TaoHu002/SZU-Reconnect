@@ -90,7 +90,11 @@ static inline BOOL integerField(NSDictionary *d, NSString *key){
     const char *t=[n objCType];
     return t && *t && strchr("silq",t[0]) && !t[1];
 }
+static inline BOOL validState(NSDictionary *d);
+static inline NSData *resetState(NSDictionary *prior,BOOL same);
+#include "guard.h"
 static inline BOOL validState(NSDictionary *d){
+    if(!validGuard(d))return NO;
     NSString *keys[]={@"attempts",@"last",@"time",@"code",@"stage",@"retryAt",
                       @"healthy",@"a",@"b",@"hold"};
     BOOL modern=NO;

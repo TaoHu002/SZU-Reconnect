@@ -51,10 +51,10 @@ static NSString *stamp(long long value){
 #endif
 {
     NSWindow *window;NSView *root;
-    NSTextField *account,*hint,*status,*foot,*portal,*external,*healthy,*advice,*indicator;
+    NSTextField *account,*hint,*status,*foot,*portal,*external,*healthy,*guardLabel,*advice,*indicator;
     NSSecureTextField *pass,*again;
     NSPopUpButton *cards;
-    NSButton *save,*refresh,*remove,*detect;
+    NSButton *save,*refresh,*remove,*detect,*protect;
     NSArray *available;NSString *pendingNIC,*pendingIP;
     BOOL busy,preview;
 }
@@ -115,6 +115,8 @@ static NSString *stamp(long long value){
     [edit addItemWithTitle:@"全选" action:@selector(selectAll:) keyEquivalent:@"a"];
     [[NSApplication sharedApplication] setMainMenu:bar];
     [self buildWindow];
+    NSDictionary *current=state();
+    if(validState(current)&&protection(current).enabled)[protect setState:NSControlStateValueOn];
     [self refresh:nil];[self update:nil];
     [NSTimer scheduledTimerWithTimeInterval:1 target:self selector:@selector(update:) userInfo:nil repeats:YES];
     [window center];[window makeKeyAndOrderFront:nil];
@@ -138,21 +140,22 @@ static NSString *stamp(long long value){
     // semantic colors so they remain legible in both system appearances.
     [self symbol:@"wave.3.right.circle.fill" frame:box(29,29,25,25) color:rgb(0x9de6ff)];
     [self label:@"SZU Reconnect" x:62 y:30 width:213 height:27 size:18 color:0xffffff bold:YES];
-    [self label:@"v1.5.0" x:320 y:34 width:62 height:18 size:13 color:0xc2d5ff bold:YES];
+    [self label:@"v1.5.1" x:320 y:34 width:62 height:18 size:13 color:0xc2d5ff bold:YES];
     [self label:@"校园网自动重连" x:28 y:79 width:345 height:47 size:32 color:0xffffff bold:YES];
     [self label:@"深圳大学   /   教学办公区有线网络" x:30 y:132 width:345 height:24 size:15 color:0xd6e4ff bold:NO];
 
-    [self panel:box(22,326,356,252) fill:[rgb(0x0c1737) colorWithAlphaComponent:0.91]
+    [self panel:box(22,296,356,282) fill:[rgb(0x0c1737) colorWithAlphaComponent:0.91]
             line:[rgb(0xccddff) colorWithAlphaComponent:0.29] radius:19];
-    [self label:@"后台状态" x:44 y:345 width:83 height:23 size:13 color:0xc4d6fb bold:YES];
-    foot=[self label:@"" x:129 y:345 width:227 height:23 size:13 color:0xc4d6fb bold:NO];
+    [self label:@"后台状态" x:44 y:315 width:83 height:23 size:13 color:0xc4d6fb bold:YES];
+    foot=[self label:@"" x:129 y:315 width:227 height:23 size:13 color:0xc4d6fb bold:NO];
     [foot setAlignment:NSTextAlignmentRight];
-    indicator=[self label:@"●" x:43 y:378 width:22 height:26 size:18 color:0x9de6ff bold:YES];
-    status=[self label:@"" x:67 y:373 width:295 height:34 size:21 color:0xffffff bold:YES];
+    indicator=[self label:@"●" x:43 y:348 width:22 height:26 size:18 color:0x9de6ff bold:YES];
+    status=[self label:@"" x:67 y:343 width:295 height:34 size:21 color:0xffffff bold:YES];
     [status setAccessibilityLabel:@"后台最新状态"];
-    portal=[self metric:@"校园认证" y:420];
-    external=[self metric:@"外网探测" y:449];
-    healthy=[self metric:@"最近正常" y:478];
+    portal=[self metric:@"校园认证" y:390];
+    external=[self metric:@"外网探测" y:419];
+    healthy=[self metric:@"最近正常" y:448];
+    guardLabel=[self metric:@"保护性重登" y:477];
     [self panel:box(44,508,312,1) fill:rgb(0x37466c) line:rgb(0x37466c) radius:0];
     advice=[self label:@"" x:44 y:523 width:312 height:43 size:13 color:0xd0e0ff bold:NO];
     [advice setLineBreakMode:NSLineBreakByWordWrapping];[advice setMaximumNumberOfLines:2];
@@ -179,14 +182,19 @@ static NSString *stamp(long long value){
     account=[self field:@"校园网账号" prompt:@"输入校园网账号" y:243 secure:NO];
     pass=(NSSecureTextField *)[self field:@"校园网密码" prompt:@"输入校园网密码" y:295 secure:YES];
     again=(NSSecureTextField *)[self field:@"确认密码" prompt:@"再次输入密码" y:347 secure:YES];
-    hint=[self label:@"" x:432 y:415 width:435 height:42 size:13 color:0x596984 bold:NO];
+    protect=[NSButton checkboxWithTitle:@"保护性重登" target:nil action:NULL];
+    [protect setFrame:box(431,407,130,25)];
+    [protect setToolTip:@"保存后生效。仅在验证过凭据且持续超时、通过多项复核后，才会尝试注销本机再登录。"];
+    [root addSubview:protect];
+    [self label:@"每次故障最多注销一次，可能中断远程连接" x:570 y:411 width:300 height:22 size:13 color:0x596984 bold:NO];
+    hint=[self label:@"" x:432 y:438 width:435 height:42 size:13 color:0x596984 bold:NO];
     [hint setLineBreakMode:NSLineBreakByWordWrapping];[hint setMaximumNumberOfLines:2];
-    save=[self button:@"保存并启用" action:@selector(save:) frame:box(426,464,448,49)];
+    save=[self button:@"保存并启用" action:@selector(save:) frame:box(426,485,448,49)];
     [save setControlSize:NSControlSizeLarge];[save setBezelColor:rgb(0x3458df)];[save setKeyEquivalent:@"\r"];
     [save setFont:[NSFont boldSystemFontOfSize:16]];
-    [self symbol:@"clock.arrow.circlepath" frame:box(432,546,17,17) color:[NSColor secondaryLabelColor]];
-    [self label:@"启用后，关闭窗口仍会检查" x:456 y:545 width:239 height:22 size:13 color:0x65748e bold:NO];
-    remove=[self button:@"卸载并删除凭据" action:@selector(remove:) frame:box(713,535,160,37)];
+    [self symbol:@"clock.arrow.circlepath" frame:box(432,553,17,17) color:[NSColor secondaryLabelColor]];
+    [self label:@"启用后，关闭窗口仍会检查" x:456 y:552 width:239 height:22 size:13 color:0x65748e bold:NO];
+    remove=[self button:@"卸载并删除凭据" action:@selector(remove:) frame:box(713,542,160,37)];
     [window setInitialFirstResponder:cards];
 }
 -(BOOL)applicationShouldTerminateAfterLastWindowClosed:(NSApplication *)sender{return YES;}
@@ -200,7 +208,7 @@ static NSString *stamp(long long value){
 -(void)renderRecord:(NSDictionary *)d installed:(BOOL)installed remnants:(BOOL)remnants now:(long long)now{
     [remove setHidden:!remnants];
     [remove setTitle:installed?@"卸载并删除凭据":@"清理残留配置"];
-    [foot setStringValue:@""];
+    [foot setStringValue:@""];[guardLabel setStringValue:@"—"];
     [portal setStringValue:@"—"];[external setStringValue:@"—"];[healthy setStringValue:@"—"];
     [indicator setTextColor:rgb(0xffce79)];
     if(!installed){
@@ -243,6 +251,18 @@ static NSString *stamp(long long value){
         case 40:case 42:tip=@"校园认证仍在线。请核对 VPN、代理或校园网出口，程序不会主动注销。";break;
         case 41:tip=@"请检查 DNS 设置、VPN 和校园网出口。程序不会主动注销。";break;
         case 43:tip=@"至少一个外网站点可达。建议稍后再次检测，无需重复登录。";break;
+    }
+    Protection g=protection(d);
+    NSString *mode=!GET(d,@"guard")?@"旧版后台":!g.enabled?@"未开启":g.held?@"等待稳定恢复":
+        !g.proof?@"等待自动登录验证":!g.baseline||now-g.baseline>=86400?@"等待双站正常":
+        g.count?@"正在复核超时":@"已开启";
+    [guardLabel setStringValue:mode];
+    [guardLabel setToolTip:g.proof?F(@"最近验证    %@",stamp(g.proof)):@"需后台成功登录后才能验证凭据。"];
+    if(g.enabled&&code==40){
+        tip=g.held?@"本次故障不会重复注销。认证和双站连续正常满 3 分钟后解除限制。":
+            !g.proof?@"需先由后台成功登录验证凭据。请检查 VPN 与校园网出口。":
+            g.count?@"正在复核双站超时。持续至少 3 分钟且通过安全检查后才会尝试重登。":
+            @"尚未满足重登条件。请检查网卡、VPN、网络流量与校园网出口。";
     }
     if(legacy){
         if(online)title=@"校园网已认证";
@@ -287,6 +307,11 @@ static NSString *stamp(long long value){
     NSDictionary *timeout=record(now,40,0,0,0,0,now-60,-2,-2);
     [self renderRecord:timeout installed:YES remnants:YES now:now];
     if(!EQ([portal stringValue],@"在线")||!EQ([status stringValue],@"外网连接超时"))return NO;
+    Protection demo={.enabled=1,.held=now-30,.proof=now-3600,.baseline=now-300};
+    [self renderRecord:withGuard(timeout,demo) installed:YES remnants:YES now:now];
+    if(!EQ([guardLabel stringValue],@"等待稳定恢复"))return NO;
+    [protect setState:NSControlStateValueOn];
+    sample=withGuard(sample,demo);
     NSDictionary *cooldown=record(now,45,0,now,1,0,0,0,0);
     [self renderRecord:cooldown installed:YES remnants:YES now:now+15];
     if(![[advice stringValue] containsString:@"04:45"])return NO;
@@ -328,7 +353,7 @@ static NSString *stamp(long long value){
     }
 }
 -(void)setBusy:(BOOL)flag{
-    busy=flag;[save setEnabled:!flag&&[available count]>0];[refresh setEnabled:!flag];
+    [protect setEnabled:!flag];busy=flag;[save setEnabled:!flag&&[available count]>0];[refresh setEnabled:!flag];
     [detect setEnabled:!flag&&[available count]>0];
     [remove setEnabled:!flag];[cards setEnabled:!flag];[account setEnabled:!flag];[pass setEnabled:!flag];[again setEnabled:!flag];
     [save setTitle:flag?@"正在配置…":@"保存并启用"];
@@ -377,6 +402,13 @@ static NSString *stamp(long long value){
         [self message:@"请检查账号和密码是否为空或过长。" error:YES];return;
     }
     if(!EQ(pw,[again stringValue])){[self message:@"两次密码不一致，请重新确认。" error:YES];return;}
+    if([protect state]==NSControlStateValueOn){
+        NSAlert *dialog=[NSAlert new];
+        [dialog setMessageText:@"启用保护性重登？"];
+        [dialog setInformativeText:@"认证在线但双站持续超时至少 3 分钟，且通过多项复核后，后台可注销本机并重新登录。此操作可能中断远程连接、VPN 和下载。登录失败时可能需要现场恢复。"];
+        [dialog addButtonWithTitle:@"取消"];[dialog addButtonWithTitle:@"确认启用"];
+        if([dialog runModal]!=1001)return;
+    }
     [account setStringValue:u];
     [self setBusy:YES];[self message:@"正在通过所选接口检查深大认证页…" error:NO];
     [NSThread detachNewThreadSelector:@selector(check:) toTarget:self withObject:pendingNIC];
@@ -393,7 +425,7 @@ static NSString *stamp(long long value){
         [self setBusy:NO];[self message:@"未能核实深大认证页，请检查网络和网卡。没有保存凭据。" error:YES];return;
     }
     [self message:@"请在系统弹窗中授权安装开机检查任务。" error:NO];
-    NSDictionary *d=@{@"user":[account stringValue],@"password":[pass stringValue],@"nic":pendingNIC,@"ip":pendingIP};
+    NSDictionary *d=@{@"user":[account stringValue],@"password":[pass stringValue],@"nic":pendingNIC,@"ip":pendingIP,@"protect":NUM([protect state]==NSControlStateValueOn)};
     BOOL ok=admin(NO,JSON(d));[self setBusy:NO];
     if(ok){[self clear];[self message:n==0?@"当前已在线，保存的密码要到下次认证时才能验证。请查看左侧后台状态。":@"后台任务已启用。可关闭窗口，稍后查看连接状态。" error:NO];}
     else [self message:@"未完成安装。请检查管理员授权和系统提示。" error:YES];
@@ -406,7 +438,7 @@ static NSString *stamp(long long value){
     [a addButtonWithTitle:@"取消"];[a addButtonWithTitle:@"卸载"];
     if([a runModal]!=1001)return;
     [self setBusy:YES];[save setTitle:@"正在移除…"];BOOL ok=admin(YES,nil);[self setBusy:NO];
-    if(ok)[self clear];
+    if(ok){[self clear];[protect setState:NSControlStateValueOff];}
     [self message:ok?@"已卸载后台任务并删除凭据。":@"未完成卸载，请检查系统提示。" error:!ok];[self update:nil];
 }
 @end

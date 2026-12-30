@@ -59,6 +59,13 @@ int main(void){
         assert(authResponse(@{@"error":@"login_error",@"msg":@"认证失败，请稍后再试"})==44);
         assert(authResponse(@{@"msg":@"登录过于频繁"})==44);
         assert(authResponse(@{@"msg":@"认证失败，服务器超时"})==45);
+        NSMutableDictionary *broken=[good mutableCopy];
+        broken[@"guard"]=@{@"enabled":NUM(1)};
+        assert(!validState(broken));
+        broken[@"guard"]=@"bad";
+        assert(!validState(broken));
+        assert(!protection(decode(configuredState(good,YES,YES,NO))).enabled);
+        assert(holdReason(decode(configuredState(locked,YES,YES,YES)))==44);
         puts("State, reconfiguration and refusal classification tests passed.");
         return 0;
     }

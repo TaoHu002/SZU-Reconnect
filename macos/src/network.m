@@ -119,7 +119,19 @@ static NSString *portal(NSString *ip){
     if(![html containsString:@"深圳大学"]||!EQ(capture(html,@"\\bip\\s*:\\s*\"([0-9.]+)\""),ip))return nil;
     return capture(html,@"\\bacid\\s*:\\s*\"([0-9]{1,6})\"");
 }
+#ifdef DAEMON
+#include "path.h"
+static NSString *onlineUser;
+static long long onlineSince;
+static uint64_t started;
+static BOOL enoughTime(void){
+    return clock_gettime_nsec_np(CLOCK_MONOTONIC_RAW)-started<30000000000ULL;
+}
+#endif
 static int probe(NSString *ip){
+#ifdef DAEMON
+    onlineUser=nil;onlineSince=0;
+#endif
     authSignal=0;
     if(!ip)return 10;
     NSDictionary *d=api(ip,@"rad_user_info",nil);
@@ -127,7 +139,16 @@ static int probe(NSString *ip){
     NSString *err=textval(d,@"error"),*echo=textval(d,@"online_ip");
     if(!boundedText(err) || (GET(d,@"online_ip")&&![GET(d,@"online_ip") isKindOfClass:[NSString class]]) ||
        ([echo length]&&!boundedText(echo)))return 12;
-    return portalResult(UTF(err),UTF(echo),UTF(ip));
+    int result=portalResult(UTF(err),UTF(echo),UTF(ip));
+#ifdef DAEMON
+    if(!result){
+        onlineUser=textval(d,@"user_name");
+        NSString *since=integerField(d,@"add_time")?F(@"%lld",VAL(d,@"add_time")):textval(d,@"add_time");
+        if(boundedText(since)&&[since length]<=12&&strspn(UTF(since),"0123456789")==strlen(UTF(since)))
+            onlineSince=[since longLongValue];
+    }
+#endif
+    return result;
 }
 int checkNIC(NSString *nic){
     NSString *ip=address(nic);int code=probe(ip);
@@ -182,6 +203,7 @@ static NSString *loadInterface(void){
 }
 #include "scheduler.inc"
 int tick(void){
+    started=clock_gettime_nsec_np(CLOCK_MONOTONIC_RAW);
     alarm(58);
     return checkOnce(state());
 }
