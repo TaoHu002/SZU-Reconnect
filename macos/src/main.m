@@ -1,5 +1,6 @@
 #import "common.h"
 #include <signal.h>
+#include "journal.h"
 
 static NSColor *rgb(int col){
     return [NSColor colorWithSRGBRed:((col>>16)&255)/255.0 green:((col>>8)&255)/255.0
@@ -44,6 +45,12 @@ static NSString *stamp(long long value){
     if(value>0 && localtime_r(&t,&local) && strftime(out,sizeof out,"%m-%d  %H:%M:%S",&local))return S(out);
     return @"—";
 }
+// Leave navigation on the illustrated rail reachable through either pane.
+@interface RightPane:NSView
+@end
+@implementation RightPane
+-(NSView *)hitTest:(NSPoint)p{return p.x<400?nil:[super hitTest:p];}
+@end
 #ifdef BRIDGE
 @interface Controller:NSObject
 #else
@@ -56,6 +63,14 @@ static NSString *stamp(long long value){
     NSPopUpButton *cards;
     NSButton *save,*refresh,*remove,*detect,*protect;
     NSArray *available;NSString *pendingNIC,*pendingIP;
+    NSView *settingsPane,*activityPane;
+    NSTextField *metrics[3];
+    NSBox *bars[24];
+    NSTextView *list;
+    NSSearchField *query;
+    NSButton *manage,*activityTab,*settingsTab;
+    NSArray *lines;
+    long long historyMinute;
     BOOL busy,preview;
 }
 @end
@@ -119,6 +134,7 @@ static NSString *stamp(long long value){
     if(validState(current)&&protection(current).enabled)[protect setState:NSControlStateValueOn];
     [self refresh:nil];[self update:nil];
     [NSTimer scheduledTimerWithTimeInterval:1 target:self selector:@selector(update:) userInfo:nil repeats:YES];
+    [self overview:access(PLIST,F_OK)?settingsTab:activityTab];
     [window center];[window makeKeyAndOrderFront:nil];
     [[NSApplication sharedApplication] activateIgnoringOtherApps:YES];
 }
@@ -140,7 +156,7 @@ static NSString *stamp(long long value){
     // semantic colors so they remain legible in both system appearances.
     [self symbol:@"wave.3.right.circle.fill" frame:box(29,29,25,25) color:rgb(0x9de6ff)];
     [self label:@"SZU Reconnect" x:62 y:30 width:213 height:27 size:18 color:0xffffff bold:YES];
-    [self label:@"v1.5.1" x:320 y:34 width:62 height:18 size:13 color:0xc2d5ff bold:YES];
+    [self label:@"v1.6.0" x:320 y:34 width:62 height:18 size:13 color:0xc2d5ff bold:YES];
     [self label:@"校园网自动重连" x:28 y:79 width:345 height:47 size:32 color:0xffffff bold:YES];
     [self label:@"深圳大学   /   教学办公区有线网络" x:30 y:132 width:345 height:24 size:15 color:0xd6e4ff bold:NO];
 
@@ -160,6 +176,15 @@ static NSString *stamp(long long value){
     advice=[self label:@"" x:44 y:523 width:312 height:43 size:13 color:0xd0e0ff bold:NO];
     [advice setLineBreakMode:NSLineBreakByWordWrapping];[advice setMaximumNumberOfLines:2];
 
+    activityTab=[self button:@"连接概览" action:@selector(overview:) frame:box(23,218,176,49)];
+    settingsTab=[self button:@"连接设置" action:@selector(overview:) frame:box(199,218,176,49)];
+    for(NSButton *tab in @[activityTab,settingsTab]){
+        tab.controlSize=NSControlSizeLarge;[tab setButtonType:NSButtonTypePushOnPushOff];
+        tab.bezelColor=rgb(0x3056c9);
+    }
+    NSView *outer=root;
+    settingsPane=[[RightPane alloc] initWithFrame:outer.bounds];
+    [outer addSubview:settingsPane];root=settingsPane;
     [self label:@"连接设置" x:430 y:25 width:235 height:38 size:26 color:0x182342 bold:YES];
     [self label:@"net.szu.edu.cn   ·   非官方工具" x:432 y:66 width:414 height:22 size:13 color:0x596984 bold:NO];
     detect=[self button:@"立即检测" action:@selector(inspect:) frame:box(746,27,128,46)];
@@ -182,7 +207,7 @@ static NSString *stamp(long long value){
     account=[self field:@"校园网账号" prompt:@"输入校园网账号" y:243 secure:NO];
     pass=(NSSecureTextField *)[self field:@"校园网密码" prompt:@"输入校园网密码" y:295 secure:YES];
     again=(NSSecureTextField *)[self field:@"确认密码" prompt:@"再次输入密码" y:347 secure:YES];
-    protect=[NSButton checkboxWithTitle:@"保护性重登" target:nil action:NULL];
+    protect=[NSButton checkboxWithTitle:@"保护性重登" target:self action:@selector(toggled:)];
     [protect setFrame:box(431,407,130,25)];
     [protect setToolTip:@"保存后生效。仅在验证过凭据且持续超时、通过多项复核后，才会尝试注销本机再登录。"];
     [root addSubview:protect];
@@ -195,6 +220,8 @@ static NSString *stamp(long long value){
     [self symbol:@"clock.arrow.circlepath" frame:box(432,553,17,17) color:[NSColor secondaryLabelColor]];
     [self label:@"启用后，关闭窗口仍会检查" x:456 y:552 width:239 height:22 size:13 color:0x65748e bold:NO];
     remove=[self button:@"卸载并删除凭据" action:@selector(remove:) frame:box(713,542,160,37)];
+    root=outer;[self buildOverview];
+    [self overview:settingsTab];
     [window setInitialFirstResponder:cards];
 }
 -(BOOL)applicationShouldTerminateAfterLastWindowClosed:(NSApplication *)sender{return YES;}
@@ -223,7 +250,7 @@ static NSString *stamp(long long value){
         [advice setStringValue:@"请稍等一轮检查。若仍无记录，请检查后台项目权限和安装目录。"];return;
     }
     long long time=VAL(d,@"time"),code=VAL(d,@"code");
-    [foot setStringValue:F(@"%@  %@",code==9?@"配置":@"检查",stamp(time))];
+    [foot setStringValue:F(@"%@  %@",integerField(d,@"version")&&VAL(d,@"version")==160?@"v1.6.0":@"旧后台",stamp(time))];
     if(now-time>180||time-now>60||VAL(d,@"last")-now>60){
         BOOL future=time>now||VAL(d,@"last")-now>60;
         [status setStringValue:future?@"系统时间异常":@"检查记录已过期"];
@@ -284,6 +311,10 @@ static NSString *stamp(long long value){
 }
 -(void)update:(id)sender{
     if(preview)return;
+    long long minute=time(NULL)/60;
+    if(!activityPane.hidden&&historyMinute!=minute&&!query.stringValue.length){
+        historyMinute=minute;[self reloadHistory:nil];
+    }
     BOOL installed=access(PLIST,F_OK)==0;
     BOOL remnants=installed||access(BASE,F_OK)==0;
     [self renderRecord:installed?state():nil installed:installed remnants:remnants now:time(NULL)];
@@ -318,6 +349,11 @@ static NSString *stamp(long long value){
     [self renderRecord:nil installed:NO remnants:YES now:now];
     if(!EQ([status stringValue],@"检测到残留配置"))return NO;
     [self renderRecord:sample installed:YES remnants:YES now:now];
+    [self overview:activityTab];
+    if(lines.count!=1440||![list.string containsString:@"保护性重登"])return NO;
+    query.stringValue=@"#40";[self filterRows:nil];
+    if(![list.string containsString:@"超时"]||[list.string containsString:@"#0 "])return NO;
+    query.stringValue=@"";[self filterRows:nil];
     [window displayIfNeeded];[root layoutSubtreeIfNeeded];
     NSRect area=[root bounds];
     NSBitmapImageRep *rep=[root bitmapImageRepForCachingDisplayInRect:area];
@@ -353,6 +389,7 @@ static NSString *stamp(long long value){
     }
 }
 -(void)setBusy:(BOOL)flag{
+    activityTab.enabled=settingsTab.enabled=!flag;
     [protect setEnabled:!flag];busy=flag;[save setEnabled:!flag&&[available count]>0];[refresh setEnabled:!flag];
     [detect setEnabled:!flag&&[available count]>0];
     [remove setEnabled:!flag];[cards setEnabled:!flag];[account setEnabled:!flag];[pass setEnabled:!flag];[again setEnabled:!flag];
@@ -393,6 +430,9 @@ static NSString *stamp(long long value){
     NSAlert *dialog=[NSAlert new];[dialog setMessageText:title];
     [dialog setInformativeText:textval(result,@"detail")];[dialog addButtonWithTitle:@"完成"];
     [dialog runModal];[self setBusy:NO];
+}
+-(void)toggled:(id)sender{
+    [self message:@"设置在保存后生效。要单独更改保护开关，请前往连接概览。" error:NO];
 }
 -(void)save:(id)sender{
     if(busy||preview||![available count]||![self choose])return;
@@ -441,6 +481,7 @@ static NSString *stamp(long long value){
     if(ok){[self clear];[protect setState:NSControlStateValueOff];}
     [self message:ok?@"已卸载后台任务并删除凭据。":@"未完成卸载，请检查系统提示。" error:!ok];[self update:nil];
 }
+#include "dashboard.inc"
 @end
 int main(int argc,char **argv){
     @autoreleasepool{

@@ -1,5 +1,6 @@
 #import "common.h"
 #include "srun.h"
+#include "journal.h"
 #include "checks.h"
 #include <errno.h>
 #include <arpa/inet.h>
@@ -36,6 +37,7 @@ NSString *address(NSString *nic){
     }
     return selected;
 }
+#include "resolve.h"
 static NSString *escaped(NSString *s){
     static const char *b="0123456789ABCDEF";
     const unsigned char *p=(const unsigned char *)UTF(s);
@@ -52,6 +54,8 @@ static NSString *escaped(NSString *s){
 // Each UI check uses its own thread. Keep response metadata separate from
 // the (sensitive) payload and never let an external probe set a login hold.
 static _Thread_local int transfer, httpCode, authSignal;
+static _Thread_local int scoped;
+static NSString *bindingKey(void){return @"szu.portal.ipv4";}
 static NSString *fetch(NSString *ip,NSString *url,int expected){
     transfer=-1;httpCode=0;authSignal=0;
     if(!ip||!url||[url containsString:@"\n"]||[url containsString:@"\r"]||[url containsString:@"\""])return nil;
@@ -60,8 +64,13 @@ static NSString *fetch(NSString *ip,NSString *url,int expected){
     NSTask *task=[NSTask new];
     NSPipe *input=[NSPipe pipe],*output=[NSPipe pipe];
     [task setLaunchPath:@"/usr/bin/curl"];
-    [task setArguments:@[@"-q",@"-4",@"--silent",@"--max-time",@"5",@"--max-filesize",@"65536",
-        @"--noproxy",@"*",@"--interface",ip,@"--proto",@"=https",@"-w",@"\n%{http_code}",@"--config",@"-"]];
+    NSMutableArray *args=[@[@"-q",@"-4",@"--silent",@"--max-time",@"5",@"--max-filesize",@"65536",
+        @"--noproxy",@"*",@"--interface",ip,@"--proto",@"=https",@"-w",@"\n%{http_code}",@"--config",@"-"] mutableCopy];
+    NSString *peer=NSThread.currentThread.threadDictionary[bindingKey()];
+    if(peer&&[url hasPrefix:HOST]){
+        [args addObject:@"--resolve"];[args addObject:F(@"net.szu.edu.cn:443:%@",peer)];
+    }
+    [task setArguments:args];
     [task setEnvironment:@{@"PATH":@"/usr/bin:/bin",@"LC_ALL":@"C"}];
     [task setStandardError:[NSFileHandle fileHandleWithNullDevice]];
     [task setStandardInput:input];[task setStandardOutput:output];
@@ -125,7 +134,7 @@ static NSString *onlineUser;
 static long long onlineSince;
 static uint64_t started;
 static BOOL enoughTime(void){
-    return clock_gettime_nsec_np(CLOCK_MONOTONIC_RAW)-started<30000000000ULL;
+    return scoped==1&&clock_gettime_nsec_np(CLOCK_MONOTONIC_RAW)-started<30000000000ULL;
 }
 #endif
 static int probe(NSString *ip){
@@ -134,7 +143,18 @@ static int probe(NSString *ip){
 #endif
     authSignal=0;
     if(!ip)return 10;
+    NSMutableDictionary *cache=NSThread.currentThread.threadDictionary;
+    if(!scoped&&!cache[bindingKey()]){
+        NSString *peer=scopedAddress(ip);
+        if(peer){cache[bindingKey()]=peer;scoped=1;}
+    }
     NSDictionary *d=api(ip,@"rad_user_info",nil);
+    // Only a read-only status request may fall back. No credential has
+    // been sent and a successful scoped lookup is kept for the full tick.
+    if(!d&&scoped==1&&authSignal!=44&&(transfer==6||transfer==7||transfer==28)){
+        [cache removeObjectForKey:bindingKey()];scoped=-1;
+        d=api(ip,@"rad_user_info",nil);
+    }
     if(!d||authSignal)return 13;
     NSString *err=textval(d,@"error"),*echo=textval(d,@"online_ip");
     if(!boundedText(err) || (GET(d,@"online_ip")&&![GET(d,@"online_ip") isKindOfClass:[NSString class]]) ||
@@ -195,7 +215,16 @@ NSDictionary *diagnoseNIC(NSString *nic,NSString *expected){
 #endif
 #ifdef DAEMON
 static BOOL saveStatus(NSDictionary *d){
-    return [JSON(d) writeToFile:@STATUS atomically:YES] && chmod(STATUS,0644)==0;
+    if(scoped==1){
+        NSMutableDictionary *annotated=[d mutableCopy];
+        annotated[@"events"]=NUM(VAL(d,@"events")|32);d=annotated;
+    }
+    if(![JSON(d) writeToFile:@STATUS atomically:YES]||chmod(STATUS,0644))return NO;
+    if(VAL(d,@"code")!=20){
+        NSArray *rows=appendCheck(readChecks(),d);
+        if([JSON(rows) writeToFile:@JOURNAL atomically:YES])chmod(JOURNAL,0644);
+    }
+    return YES;
 }
 static NSString *loadInterface(void){
     NSData *saved=[NSData dataWithContentsOfFile:@NETFILE];

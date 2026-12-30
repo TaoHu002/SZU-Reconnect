@@ -45,7 +45,7 @@ static BOOL authorize(NSString *tool,NSString *args){
         NSAlert *a=[NSAlert new];
         [a setMessageText:@"操作未完成"];
         NSString *why=@"请确认应用已移到“应用程序”，且你有管理员权限。";
-        if(nr==13||nr==16)why=@"系统钥匙串无法访问。请用原来安装此任务的版本移除配置后再试。";
+        if(nr==13||nr==16)why=@"系统钥匙串无法访问。请先在现场确认原后台状态，如需重新配置，请保留原版应用并核对钥匙串权限。";
         if(nr==15)why=@"系统未能加载后台任务。请检查“系统设置”中的后台项目权限。";
         if(nr==11)why=@"请检查所选网卡和登录信息，然后重试。";
         if(nr==21)why=@"后台正在检查网络，请等本次检查结束后重试。";

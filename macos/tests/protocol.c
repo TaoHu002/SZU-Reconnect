@@ -70,7 +70,9 @@ int main(void){
         assert(wanCode(a,b,0)==(pass?(a==b?0:43):failure));
         assert(wanCode(a,b,1)==(pass?1:failure));
     }
-    const int delays[]={300,600,1200,2400,3600,3600,3600};
+    uint8_t fake[]={198,18,1,1},real[]={10,1,2,3};
+    assert(!portalAddress(fake)&&portalAddress(real));fake[1]=19;assert(!portalAddress(fake));
+    const int delays[]={300,600,1200,2400,3600,7200,7200};
     int stage=0;
     for(int i=0;i<7;i++){
         stage=nextStage(stage);
@@ -82,7 +84,7 @@ int main(void){
         }
     }
     assert(retryGate(3,1,100,10000)==48);
-    assert(retryGate(0,6,100,10000)==48);
+    assert(retryGate(0,7,100,10000)==48);
     assert(retryGate(0,1,0,10000)==48);
     assert(retryGate(0,1,INT64_MAX,10000)==48);
     assert(nextCheck(3,0,100)==0 && nextCheck(0,0,0)==0);

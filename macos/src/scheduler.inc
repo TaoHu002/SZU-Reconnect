@@ -1,13 +1,16 @@
 // A short-lived launchd invocation observes one interface. Only a healthy
 // portal AND external check clears the retry or manual intervention latch.
-static int attempts,stage,hold,a,b;
+static int attempts,stage,hold,a,b,events;
 static long long last,healthy;
 static Protection guard;
 static long long previous;
 static int persist(int code,long long now){
     if(code==0||code==1||code==43){attempts=stage=hold=0;last=0;healthy=now;}
     NSDictionary *d=record(now,code,attempts,last,stage,hold,healthy,a,b);
-    d=withGuard(d,guard);
+    NSMutableDictionary *status=[withGuard(d,guard) mutableCopy];
+    status[@"version"]=NUM(160);
+    status[@"events"]=NUM(events);
+    d=status;
     return validState(d)&&saveStatus(d)?code:31;
 }
 static int report(int code){
@@ -31,7 +34,9 @@ static int guardFailure(int code){
 }
 static int recover(NSString *nic,NSString *ip,long long since){
     NSString *user=onlineUser;
-    if(!boundedText(user)||!enoughTime()||!quietPath(nic,ip)||!EQ(address(nic),ip))return report(40);
+    if(!boundedText(user)||!enoughTime()||!quietPath(nic,ip)||!EQ(address(nic),ip)){
+        events|=16;return report(40);
+    }
     NSDictionary *cred=secrets();
     NSString *pw=textval(cred,@"password");
     if(!EQ(textval(cred,@"user"),user)||!boundedText(pw))return report(40);
@@ -53,9 +58,10 @@ static int recover(NSString *nic,NSString *ip,long long since){
        !clearRoute(ip)||!enoughTime())return report(40);
     // Persist first. A lost reply, crash or process timeout cannot cause
     // another logout during this incident.
-    guard.held=time(NULL);
+    guard.held=time(NULL);events|=1;
     if(report(40)!=40)return 31;
     if(!EQ(address(nic),ip)||!clearRoute(ip)||!enoughTime())return 40;
+    events|=2;
     api(ip,@"srun_portal",@[@"action",@"logout",@"username",user,@"ac_id",ac]);
     if(authSignal==44)return guardFailure(44);
     usleep(1800000);
@@ -69,6 +75,8 @@ static int recover(NSString *nic,NSString *ip,long long since){
     return authenticate(nic,ip);
 }
 static int online(NSString *nic,NSString *ip,BOOL submitted){
+    long long sessionStart=onlineSince;
+    NSString *account=onlineUser;
     int first=wanProbe(ip,0);
     if(!EQ(address(nic),ip))return report(10);
     int second=wanProbe(ip,1);
@@ -76,13 +84,15 @@ static int online(NSString *nic,NSString *ip,BOOL submitted){
     a=first;b=second;
     int code=wanCode(a,b,submitted);
     long long now=time(NULL);
-    if(!guard.enabled||onlineSince<=0||onlineSince>now||!boundedText(onlineUser)||!clearRoute(ip))
+    BOOL path=clearRoute(ip);
+    if(!path)events|=16;
+    if(!guard.enabled||onlineSince<=0||onlineSince>now||!boundedText(onlineUser)||!path)
         return report(code);
     if(a==1&&b==1){
         guard.baseline=now;
         if(!guard.held)return report(code);
         if(sample(&guard,previous,now,onlineSince)){
-            guard.held=0;dropSamples(&guard);
+            events|=8;guard.held=0;dropSamples(&guard);
         }
         return persist(code,now);
     }
@@ -93,6 +103,14 @@ static int online(NSString *nic,NSString *ip,BOOL submitted){
        !guard.baseline||now-guard.baseline>=86400)return report(code);
     // Repeat both timeouts on the same address. Mixed observations never
     // count toward either sustained failure or stable recovery.
+    int repeated=probe(ip);
+    if(!EQ(address(nic),ip))return report(10);
+    if(authSignal==44)return guardFailure(44);
+    if(repeated||onlineSince!=sessionStart||!EQ(onlineUser,account)){
+        a=b=0;
+        if(repeated==11)return authenticate(nic,ip);
+        return report(repeated?repeated:12);
+    }
     int again=wanProbe(ip,0);
     if(!EQ(address(nic),ip))return report(10);
     int other=wanProbe(ip,1);
@@ -115,7 +133,7 @@ static int observed(int code,NSString *nic,NSString *ip){
     return report(code);
 }
 static int checkOnce(NSDictionary *old){
-    guard=(Protection){0};previous=0;
+    guard=(Protection){0};previous=0;events=0;
     a=b=stage=hold=attempts=0;last=healthy=0;
     if(!validState(old)){attempts=3;last=time(NULL);hold=48;}
     else {
@@ -165,30 +183,34 @@ static int authenticate(NSString *nic,NSString *ip){
        (GET(challenge,@"client_ip")&&![GET(challenge,@"client_ip") isKindOfClass:[NSString class]]) ||
        ([match length]&&!EQ(match,ip)) || !login_fields(UTF(u),UTF(pw),UTF(ip),UTF(ac),UTF(token),h,info,sum))return waitForService();
     if(!EQ(address(nic),ip))return report(10);
-    // Persist a conservative attempt before sending credentials. An
-    // interrupted third submission must not turn into a fourth on restart.
-    long long prior=last;int priorStage=stage;
-    attempts++;last=time(NULL);stage=0;hold=attempts==3?23:0;
+    // Persist the retry deadline before sending. A crash cannot grant an
+    // extra submission. Only explicit refusals require manual intervention.
+    long long prior=last;int priorStage=stage,priorAttempts=attempts;
+    stage=nextStage(stage?stage:attempts);
+    attempts=1;last=time(NULL);hold=0;
     if(report(20)!=20)return 31;
-    if(!EQ(address(nic),ip)){attempts--;last=prior;stage=priorStage;hold=0;return report(10);}
+    if(!EQ(address(nic),ip)){attempts=priorAttempts;last=prior;stage=priorStage;hold=0;return report(10);}
+    events|=4;
     NSDictionary *response=api(ip,@"srun_portal",@[@"action",@"login",@"username",u,@"password",F(@"{MD5}%s",h),
         @"os",@"Mac OS",@"name",@"Macintosh",@"double_stack",@"0",@"chksum",S(sum),@"info",S(info),
         @"ac_id",ac,@"n",@"200",@"type",@"0"]);
+    if(!authSignal)authSignal=loginSignal(response);
     if(authSignal==44)return stopLogin(44);
-    // Only an explicit transport/server failure refunds the attempt.
-    // A broken follow-up query cannot erase a possible password refusal.
     BOOL transient=authSignal==45;
     if(transient){
-        attempts--;stage=nextStage(priorStage);hold=0;last=time(NULL);
+        attempts=0;last=time(NULL);
         if(report(45)!=45)return 31;
     }
-    usleep(2200000);
-    if(!EQ(address(nic),ip))return report(10);
-    code=probe(ip);
-    if(!EQ(address(nic),ip))return report(10);
-    if(authSignal==44)return stopLogin(44);
+    for(int i=0;i<2;i++){
+        usleep(i?3400000:2200000);
+        if(!EQ(address(nic),ip))return report(10);
+        code=probe(ip);
+        if(!EQ(address(nic),ip))return report(10);
+        if(authSignal==44)return stopLogin(44);
+        if(code==0||code==10)break;
+    }
     if(code==0){
-        if(!transient&&EQ(textval(response,@"error"),@"ok")&&!EQ(textval(response,@"res"),@"fail")&&
+        if(!transient&&confirmedReply(response)&&
            EQ(onlineUser,u)&&onlineSince>0&&onlineSince<=time(NULL)&&onlineSince>=last-120)
             guard.proof=time(NULL);
         return online(nic,ip,YES);

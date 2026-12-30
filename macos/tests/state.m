@@ -3,6 +3,7 @@
 #endif
 #import "../src/common.h"
 #include <assert.h>
+#include "../src/journal.h"
 #ifdef NDEBUG
 #error Offline scenario checks must be active
 #endif
@@ -66,6 +67,20 @@ int main(void){
         assert(!validState(broken));
         assert(!protection(decode(configuredState(good,YES,YES,NO))).enabled);
         assert(holdReason(decode(configuredState(locked,YES,YES,YES)))==44);
+        assert(loginSignal(@{@"res":@"denied"})==44);
+        assert(loginSignal(@{@"error":@"unexpected_failure"})==44);
+        assert(loginSignal(@{@"error":@"server busy"})==45);
+        assert(confirmedReply(@{@"res":@"login_ok"}));
+        assert(!confirmedReply(@{@"error":@"ok",@"res":@"fail"}));
+        NSArray *timeline=appendCheck(@[],good);
+        timeline=appendCheck(timeline,record(1060,40,0,0,0,0,1000,-2,-2));
+        timeline=appendCheck(timeline,record(1120,40,0,0,0,0,1000,-2,-2));
+        timeline=appendCheck(timeline,record(1500,40,0,0,0,0,1000,-2,-2));
+        timeline=appendCheck(timeline,record(1560,1,0,0,0,0,1560,1,1));
+        NSDictionary *summary=summaryFor(timeline,1600,900);
+        assert(VAL(summary,@"duration")==60&&VAL(summary,@"logins")==1&&VAL(summary,@"outages")==2);
+        assert(!validRow((@[@"raw",@"secret"])));
+        assert(!validRow((@[@1000,@40,@1,@1,@0,@"bad"])));
         puts("State, reconfiguration and refusal classification tests passed.");
         return 0;
     }

@@ -101,13 +101,34 @@ static BOOL ordinaryOrAbsent(const char *path){
     return S_ISREG(st.st_mode)&&st.st_uid==0&&!(st.st_mode&0022)&&st.st_nlink==1;
 }
 static BOOL safeFiles(void){
-    const char *paths[]={NETFILE,PLIST,STATUS,TOOL,TOOL ".prior",TOOL ".new",BASE "/.lock",NULL};
+    const char *paths[]={NETFILE,PLIST,STATUS,JOURNAL,TOOL,TOOL ".prior",TOOL ".new",BASE "/.lock",NULL};
     for(int n=0;paths[n];n++)if(!ordinaryOrAbsent(paths[n]))return NO;
     return YES;
 }
 static int configure(const char *socketPath){
     NSData *input=receive(socketPath);
     NSDictionary *config=decode(input);
+    // Upgrade and toggle are authenticated admin operations. Keep the
+    // keychain item, interface, launch settings and retry state untouched.
+    if(EQ(textval(config,@"mode"),@"upgrade")||EQ(textval(config,@"mode"),@"toggle")){
+        BOOL toggle=EQ(textval(config,@"mode"),@"toggle");
+        NSData *old=[NSData dataWithContentsOfFile:@STATUS];
+        NSDictionary *d=decode(old);
+        NSString *nic=STR([NSData dataWithContentsOfFile:@NETFILE]);
+        if(!validState(d)||!boundedText(nic)||access(PLIST,F_OK))return 14;
+        NSDictionary *credentials=secrets();
+        if(!boundedText(textval(credentials,@"user"))||!boundedText(textval(credentials,@"password")))return 13;
+        Protection g=protection(d);
+        if(toggle){
+            if(!integerField(config,@"expected")||VAL(config,@"expected")!=g.enabled)return 14;
+            if(!integerField(config,@"protect")||VAL(config,@"protect")<0||VAL(config,@"protect")>1)return 11;
+            g.enabled=VAL(config,@"protect");dropSamples(&g);
+        }
+        NSMutableDictionary *next=[withGuard(d,g) mutableCopy];next[@"version"]=NUM(160);
+        if(!validState(next))return 14;
+        if(put(STATUS,JSON(next),0644)&&!launch("bootstrap"))return 0;
+        return restore(STATUS,old,0644)?15:26;
+    }
     NSString *nic=textval(config,@"nic"),*user=textval(config,@"user"),*pw=textval(config,@"password");
     if(!EQ(address(nic),textval(config,@"ip"))||!boundedText(user)||!boundedText(pw))return 11;
     NSData *v=JSON((@{@"user":user,@"password":pw}));
@@ -128,6 +149,8 @@ static int configure(const char *socketPath){
     BOOL same=oldCred && EQ(textval(previous,@"user"),user) && EQ(textval(previous,@"password"),pw);
     BOOL enabled=integerField(config,@"protect")&&VAL(config,@"protect")==1;
     NSData *nextStatus=configuredState(decode(oldStatus),same,[oldNIC isEqualToData:DATA(nic)],enabled);
+    NSMutableDictionary *marked=[decode(nextStatus) mutableCopy];
+    marked[@"version"]=NUM(160);nextStatus=JSON(marked);
     if(!validState(decode(nextStatus)))return 14;
     int code=13;
     if(!item(NO,v,NULL)){
@@ -201,7 +224,7 @@ static int removeJob(void){
            (stopped&&(!plist||access(TOOL,F_OK)||launch("bootstrap"))))return 26;
         return 16;
     }
-    const char *paths[]={STATUS,NETFILE,TOOL ".new",TOOL ".prior",TOOL,NULL};
+    const char *paths[]={STATUS,JOURNAL,NETFILE,TOOL ".new",TOOL ".prior",TOOL,NULL};
     int rc=0;
     for(int i=0;paths[i];i++)if(unlink(paths[i])&&errno!=ENOENT)rc=17;
     if(!rc&&unlink(BASE "/.lock")&&errno!=ENOENT)rc=17;

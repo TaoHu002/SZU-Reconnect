@@ -30,6 +30,7 @@
 #define TOOL BASE "/SZUReconnect"
 #define LABEL "io.szunet.reconnect"
 #define PLIST "/Library/LaunchDaemons/" LABEL ".plist"
+#define JOURNAL BASE "/checks.json"
 #define STATUS BASE "/status.json"
 #define NETFILE BASE "/interface"
 #define SERVICE "io.szunet.reconnect.credentials.v1"
@@ -79,6 +80,17 @@ static inline int authResponse(NSDictionary *reply){
     if([denial firstMatchInString:why options:0 range:NSMakeRange(0,[why length])])return 44;
     return 0;
 }
+static inline BOOL confirmedReply(NSDictionary *d){
+    NSString *error=textval(d,@"error").lowercaseString,*res=textval(d,@"res").lowercaseString;
+    BOOL accepted=EQ(res,@"ok")||EQ(res,@"success")||EQ(res,@"login_ok");
+    return (EQ(error,@"ok")||EQ(error,@"success"))?(!res.length||accepted):(!error.length&&accepted);
+}
+static inline int loginSignal(NSDictionary *d){
+    if(!d)return 0;
+    int signal=authResponse(d);if(signal)return signal;
+    if(confirmedReply(d)||EQ(textval(d,@"error"),@"ip_already_online_error"))return 0;
+    return GET(d,@"error")||GET(d,@"res")||GET(d,@"error_msg")||GET(d,@"msg") ? 44 : 0;
+}
 static inline NSDictionary *state(void){
     return decode([NSData dataWithContentsOfFile:@STATUS]);
 }
@@ -103,7 +115,7 @@ static inline BOOL validState(NSDictionary *d){
     long long tries=VAL(d,@"attempts"),last=VAL(d,@"last"),stamp=VAL(d,@"time"),code=VAL(d,@"code");
     long long stage=VAL(d,@"stage"),healthy=VAL(d,@"healthy"),hold=VAL(d,@"hold");
     long long a=VAL(d,@"a"),b=VAL(d,@"b");
-    if(stamp<=0||stamp>253402300799LL||tries<0||tries>3||stage<0||stage>5||
+    if(stamp<=0||stamp>253402300799LL||tries<0||tries>3||stage<0||stage>6||
        retryGate((int)tries,(int)stage,last,stamp)==48)return NO;
     if(modern){
         if(healthy<0||healthy>253402300799LL||a<CheckDNS||b<CheckDNS||a>1||b>1||

@@ -8,6 +8,10 @@ static inline int usableIPv4(const uint8_t *v){
     return v && v[0]!=0 && v[0]!=127 && v[0]<224 && !(v[0]==169 && v[1]==254);
 }
 
+static inline int portalAddress(const uint8_t *v){
+    return usableIPv4(v)&&!(v[0]==198&&(v[1]==18||v[1]==19));
+}
+
 // Success must describe this interface. A different echoed address is
 // inconclusive, including when the reply also says "not online".
 static inline int portalResult(const char *reason,const char *echo,const char *local){
@@ -58,17 +62,17 @@ static inline int transportCode(int exitCode,int status){
        exitCode==55||exitCode==56)return 45;
     return 0;
 }
-static inline int nextStage(int stage){return stage>=5 ? 5 : stage+1;}
+static inline int nextStage(int stage){return stage>=6 ? 6 : stage+1;}
 static inline int delaySeconds(int stage){
-    const int delay[]={300,300,600,1200,2400,3600};
-    return stage>=0 && stage<=5 ? delay[stage] : 0;
+    const int delay[]={300,300,600,1200,2400,3600,7200};
+    return stage>=0 && stage<=6 ? delay[stage] : 0;
 }
 static inline long long nextCheck(int attempts,int stage,long long last){
     if(attempts==3 || (!attempts&&!stage))return 0;
     return last+delaySeconds(stage);
 }
 static inline int retryGate(int attempts,int stage,long long last,long long now){
-    if(attempts<0||attempts>3||stage<0||stage>5||last<0||last>253402300799LL||now<=0||
+    if(attempts<0||attempts>3||stage<0||stage>6||last<0||last>253402300799LL||now<=0||
        (attempts==3&&stage)||(!attempts&&!stage)!=(last==0))return 48;
     if(attempts==3)return 23;
     return now<nextCheck(attempts,stage,last)?21:0;

@@ -7,7 +7,7 @@
 #include "../src/srun.h"
 #include <assert.h>
 
-static int checks[6],reads,results[2],probes,keyReads,submissions;
+static int checks[9],reads,results[2],probes,keyReads,submissions;
 static int signalOnLogin,signalOnChallenge,failWrite,moveAfterFirst;
 static NSDictionary *saved;
 static int authSignal,logouts,reroute,trafficBusy,late,switched,wrongAccount,noKey;
@@ -27,9 +27,9 @@ NSString *address(NSString *nic){
     return moveAfterFirst&&probes?@"192.0.2.2":@"192.0.2.1";
 }
 static int probe(NSString *ip){
-    assert(EQ(ip,@"192.0.2.1")&&reads<6);
+    assert(EQ(ip,@"192.0.2.1")&&reads<9);
     authSignal=0;
-    onlineUser=@"test";onlineSince=session+(switched&&reads?1:0);
+    onlineUser=@"test";onlineSince=session+(switched&&reads>1?1:0);
     return checks[reads++];
 }
 static int wanProbe(NSString *ip,int index){
@@ -80,6 +80,7 @@ static void prepare(int first,int second,int third,int huawei,int apple){
     reroute=trafficBusy=late=switched=wrongAccount=noKey=0;
     reads=probes=keyReads=submissions=0;
     signalOnLogin=signalOnChallenge=failWrite=moveAfterFirst=0;
+    for(int k=3;k<9;k++)checks[k]=third;
     checks[0]=first;checks[1]=second;checks[2]=third;
     results[0]=huawei;results[1]=apple;
 }
@@ -121,9 +122,16 @@ int main(void){
         signalOnLogin=44;
         assert(checkOnce(fresh)==44&&submissions==1&&holdReason(saved)==44);
         prepare(11,11,11,0,0);
-        assert(checkOnce(record(1000,22,2,900,0,0,0,0,0))==23&&submissions==1);
+        assert(checkOnce(record(1000,22,2,900,0,0,0,0,0))==22&&submissions==1&&VAL(saved,@"stage")==3);
         prepare(11,11,11,0,0);
         assert(checkOnce(nil)==48&&!keyReads&&!submissions);
+        prepare(11,11,11,0,0);
+        assert(checkOnce(record(1000,45,0,800,5,0,0,0,0))==22&&VAL(saved,@"stage")==6);
+        assert(VAL(saved,@"retryAt")==clockNow+7200&&submissions==1);
+        prepare(11,11,11,0,0);
+        assert(checkOnce(saved)==21&&!submissions);
+        prepare(11,11,11,1,1);checks[3]=0;
+        assert(checkOnce(fresh)==1&&reads==4&&submissions==1);
         prepare(11,11,11,0,0);
         failWrite=1;
         assert(checkOnce(fresh)==31&&!submissions);
@@ -170,7 +178,7 @@ int main(void){
         prepare(0,0,0,-2,-2);clockNow+=100;
         assert(checkOnce(third)==40&&protection(saved).count==1&&!logouts);
         clockNow-=100;
-        prepare(0,0,11,-2,-2);checks[3]=11;checks[4]=0;
+        prepare(0,0,0,-2,-2);checks[3]=11;checks[4]=11;checks[5]=0;
         assert(checkOnce(third)==40&&logouts==1&&submissions==1&&protection(saved).held);
         assert(protection(decode(configuredState(saved,YES,YES,YES))).held);
         // Reboot, a new day and partial recovery must not re-arm the latch.
