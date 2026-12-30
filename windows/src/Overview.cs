@@ -68,10 +68,9 @@ internal sealed class Overview {
     }
 }
 
-// The 24-hour safety limit applies to ending an online session, never to a
-// normal login after the portal has confirmed that the machine is offline.
+// Use the installed worker version when showing an older installation.
 internal sealed class GuardInfo {
-    internal readonly bool Available,Enabled,Verified,Cooling;
+    internal readonly bool Available,Enabled,Verified,Cooling,ByIncident;
     internal readonly string Badge,Credential,Limit,Advice;
     internal GuardInfo(bool installed,string version,GuardState state,DateTime now){
         Version number;
@@ -79,14 +78,17 @@ internal sealed class GuardInfo {
         Available=installed && modern && state.Available;
         Enabled=Available && state.Enabled;
         Verified=Available && state.Verified;
-        Cooling=Available && state.NextAllowed>now;
+        ByIncident=modern && number>=new Version(1,5,1);
+        Cooling=Enabled && Verified && (ByIncident?state.Reserved!=0:state.LegacyNextAllowed>now);
         Badge=!installed?"未安装":!modern?"旧版后台":!Available?"状态未知":!Enabled?"已关闭":
-            !Verified?"待验证":Cooling?"冷却中":"已开启";
+            !Verified?"待验证":Cooling?(ByIncident?"等待恢复":"冷却中"):"已开启";
         Credential=!Available?"未确认":!Verified?"尚未验证":
             state.LastVerified==DateTime.MinValue?"已验证":state.LastVerified.ToString("MM-dd HH:mm",CultureInfo.InvariantCulture);
-        Limit=Cooling?state.NextAllowed.ToString("MM-dd HH:mm:ss",CultureInfo.InvariantCulture):"";
+        Limit=Cooling && !ByIncident?state.LegacyNextAllowed.ToString("MM-dd HH:mm:ss",CultureInfo.InvariantCulture):"";
         Advice=!installed?"保存配置后生效":!modern?"请先核对后台版本":!Available?"请核对保护记录":
-            Cooling?"冷却至 "+Limit:!Enabled?"仅处理已确认掉线":!Verified?"等待后台登录成功":"24 小时内最多一次";
+            !Enabled?"仅处理已确认掉线":!Verified?"等待后台登录成功":
+            ByIncident?(Cooling?"需连续正常 3 分钟":"每次故障最多一次"):
+            Cooling?"冷却至 "+Limit:"24 小时内最多一次";
     }
     internal string Summary {get{return "保护性重登  "+Badge+"    凭据验证  "+Credential+"    "+Advice;}}
     internal void Explain(Overview view){
@@ -95,6 +97,7 @@ internal sealed class GuardInfo {
         if(!Available || r.Action.Contains("保护记录写入失败") || r.Action.Contains("保护状态异常") ||
             r.Action.Contains("预检受限") || r.Action.Contains("等待人工验证") || r.Action.Contains("等待认证间隔"))return;
         if(!Enabled)view.Subtitle="保护性重登已关闭。仍会检查外网，确认掉线后会尝试登录。";
+        else if(Cooling && ByIncident)view.Subtitle="本次故障不再自动注销。连续正常 3 分钟后，可处理下次故障。";
         else if(Cooling)view.Subtitle="自动注销冷却至 "+Limit+"。确认掉线后的常规登录不受此限制。";
         else if(!Verified)view.Subtitle="保存的凭据尚未验证，保留当前会话。等待后台成功登录后再评估。";
     }

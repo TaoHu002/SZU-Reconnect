@@ -181,13 +181,14 @@ class UiTest {
                 Preview(new DiagnosticDialog(failure,false),"dark-retry-detail");
                 themeLight.PerformClick();
                 var held=new Health{Portal="在线",A=Health.Timeout,B=Health.Timeout,Route="所选网卡",Vpn="虚拟网卡开"};
-                held.Note(StaleSession.Sample+"，处于保护间隔");
+                held.Note(StaleSession.Sample+"，"+StaleSession.Held);
                 File.WriteAllText(Journal.Current,Journal.Line(held,40,now.ToString(Journal.Stamp),15500)+"\r\n");
                 File.WriteAllText(Campus.State,now.ToString(Journal.Stamp)+"|40|0|0");
                 guardRecord.Reserved=now.ToUniversalTime().AddMinutes(-12).Ticks;
                 File.WriteAllText(GuardState.FileName,guardRecord.Encode());
                 refreshView.Invoke(v,new object[]{true});Snap(v,"cooldown");
-                if(!v.AccessibleDescription.Contains("冷却至 12-27 21:27:16"))throw new Exception("protection cooldown");
+                if(!v.AccessibleDescription.Contains("需连续正常 3 分钟"))throw new Exception("incident hold");
+                if(!new GuardInfo(true,"1.5.0.0",guardRecord,now).Advice.Contains("冷却至 12-27 21:27:16"))throw new Exception("legacy cooldown");
                 File.WriteAllText(GuardState.FileName,new GuardState{Enabled=true}.Encode());
                 refreshView.Invoke(v,new object[]{true});Snap(v,"unverified");
                 if(!v.AccessibleDescription.Contains("尚未验证"))throw new Exception("unverified password");

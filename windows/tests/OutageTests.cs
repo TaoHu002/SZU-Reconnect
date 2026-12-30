@@ -12,25 +12,28 @@ internal partial class SelfTest {
     }
     static void StaleChecks(){
         var h=new Health{Portal="在线",Route="所选网卡",A=Health.Timeout,B=Health.Timeout,Action=StaleSession.Sample};
-        var rows=Enumerable.Range(1,10).Select(i=>Journal.Line(h,40,Stamp(Noon.AddMinutes(-i)),10500).Split('\t')).ToList();
+        var rows=Enumerable.Range(1,3).Select(i=>Journal.Line(h,40,Stamp(Noon.AddMinutes(-i)),10500).Split('\t')).ToList();
         var state=rows[0][0]+"|40|0|0";
         Assert(!StaleSession.Eligible(rows,Noon,state),"no prior good signal");
         var good=new Health{Portal="在线",Route="所选网卡",A=Health.Good,B=Health.Good};
-        rows.Add(Journal.Line(good,0,Stamp(Noon.AddMinutes(-11)),300).Split('\t'));
+        rows.Add(Journal.Line(good,0,Stamp(Noon.AddMinutes(-4)),300).Split('\t'));
         Assert(StaleSession.Eligible(rows,Noon,state),"sustained confirmed dual outage");
         Assert(!StaleSession.Eligible(rows,Noon.AddSeconds(-1),state),"too soon");
         Assert(!StaleSession.Eligible(rows,Noon.AddMinutes(2),state),"gap on resume");
         Assert(!StaleSession.Eligible(rows,Noon,state+"1"),"state mismatch");
         foreach(int c in new[]{0,1,3,4,5,9,10}){
-            string old=rows[4][c];rows[4][c]=c==0?Stamp(Noon.AddMinutes(-7)):"其他";
+            string old=rows[1][c];rows[1][c]=c==0?Stamp(Noon.AddMinutes(-7)):"其他";
             Assert(!StaleSession.Eligible(rows,Noon,state),"evidence broken "+c);
-            rows[4][c]=old;
+            rows[1][c]=old;
         }
         h.Note(StaleSession.Marker);
         rows.Add(Journal.Line(h,40,Stamp(Noon.AddHours(-23)),10000).Split('\t'));
-        Assert(!StaleSession.Eligible(rows,Noon,state),"durable cooldown");
+        Assert(StaleSession.Eligible(rows,Noon,state),"new incident after a healthy baseline");
+        rows[3][4]=Health.Timeout;
+        Assert(!StaleSession.Eligible(rows,Noon,state),"cannot borrow a baseline from a prior outage");
+        rows[3][4]=Health.Good;
         rows.Last()[0]=Stamp(Noon.AddHours(-25));
-        Assert(StaleSession.Eligible(rows,Noon,state),"cooldown elapsed with healthy baseline");
+        Assert(StaleSession.Eligible(rows,Noon,state),"healthy baseline still required");
         Assert(new Reading(rows.Last()).Action.Contains(StaleSession.Marker),"safe marker in report");
         foreach(var fault in new[]{"其他网卡","无路由","路径不同","未知"}){
             h.Route=fault;
@@ -42,8 +45,33 @@ internal partial class SelfTest {
             Assert(!StaleSession.TimedOut(h),"partial failure veto "+fault);
         }
     }
+    static void IncidentChecks(){
+        var normal=new Health{Portal="在线",Route="所选网卡",A=Health.Good,B=Health.Good};
+        var rows=Enumerable.Range(1,3).Select(i=>Journal.Line(normal,0,Stamp(Noon.AddMinutes(-i)),250).Split('\t')).ToList();
+        var state=rows[0][0]+"|0|0|0";
+        var start=Noon.AddHours(-1).ToUniversalTime().Ticks;
+        Assert(StaleSession.Stable(rows,Noon,state,start),"three full minutes restored");
+        Assert(!StaleSession.Stable(rows,Noon.AddSeconds(-1),state,start),"still inside recovery window");
+        Assert(!StaleSession.Stable(rows,Noon,state,Noon.AddMinutes(-2).ToUniversalTime().Ticks),"no proof before reservation");
+        Assert(!StaleSession.Stable(rows,Noon,state+"1",start),"status mismatch");
+        Assert(!StaleSession.Stable(rows,Noon.AddMinutes(1),state,start),"sleep gap");
+        Assert(!StaleSession.Stable(rows,Noon,state,0),"no active incident");
+        Assert(!StaleSession.Stable(rows.Take(2),Noon,state,start),"short recovery");
+        foreach(int c in new[]{0,1,3,4,5,9,10}){
+            var saved=rows[1][c];rows[1][c]=c==0?Stamp(Noon.AddMinutes(-4)):c==10?"复查恢复":"异常";
+            Assert(!StaleSession.Stable(rows,Noon,state,start),"interrupted recovery "+c);
+            rows[1][c]=saved;
+        }
+        rows[2][1]="1";rows[2][10]=StaleSession.Marker;
+        Assert(StaleSession.Stable(rows,Noon,state,start),"confirmed login starts recovery window");
+        var guard=new GuardState{Available=true,Enabled=true,Reserved=start,Proof=start};
+        Assert(new GuardInfo(true,"1.5.1.0",guard,Noon).Cooling,"waiting for health");
+        Assert(!new GuardInfo(true,"1.5.1.0",guard,Noon).Summary.Contains("24 小时"),"no daily countdown");
+        guard.Reserved=0;
+        Assert(!new GuardInfo(true,"1.5.1.0",guard,Noon).Cooling,"armed again");
+    }
     static void LongOutage(){
-        StaleChecks();
+        StaleChecks();IncidentChecks();
         var start=Noon.AddHours(-8);
         string previous=Stamp(start)+"|0|0|0";
         var times=new List<int>();

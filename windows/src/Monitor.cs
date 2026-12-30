@@ -170,7 +170,9 @@ static partial class Campus {
         // Waiting for Internet access must not clear an existing manual hold.
         if(code==0 || code==1){
             retry.Verified(0);
-            if(GuardState.Current().FailStage>0)GuardState.Backoff(0);
+            var guard=GuardState.Current();
+            if(guard.FailStage>0)GuardState.Backoff(0);
+            if(code==0)StaleSession.CheckRecovery(guard,health,previous);
         }
         return code;
     }

@@ -19,7 +19,7 @@ internal sealed partial class Setup {
             Ui.DrawText(g,Text,f.caption,Ui.Rect(42,5,82,24),ink);
             Ui.DrawText(g,!Enabled&&f.Switching?"切换网卡后可修改":!Enabled&&!f.busy?"请先核对后台版本及状态":
                 f.GuardChanged?(Checked?"保存后开启":"保存后关闭"):f.Maintain?(Checked?"已开启":"已关闭"):Checked?"保存后开启":"可选",f.small,Ui.Rect(122,5,237,24),Ui.Muted);
-            Ui.DrawText(g,"持续超时且复核通过后注销再登录，可能中断远程。",f.small,
+            Ui.DrawText(g,"超时 3 分钟且复核通过后重登，可能中断远程。",f.small,
                 Ui.Rect(42,27,331,25),Ui.HintInk);
             Ui.Fill(g,Ui.Rect(377,17,42,24),12,!Enabled?Ui.Border:Checked?Ui.Primary:Ui.Hint);
             Ui.Fill(g,Ui.Rect(Checked?398:380,20,18,18),9,Color.White);

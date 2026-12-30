@@ -10,8 +10,8 @@ internal partial class SelfTest {
         var guard=new GuardState{Available=true,Proof=now-1,Reserved=now-TimeSpan.TicksPerDay,Enabled=true};
         string good=guard.Encode();
         var g=GuardState.Decode(good,now);
-        Assert(g.Verified && g.Block(now)=="" && g.NextAllowed.ToUniversalTime().Ticks==now,"UTC boundary");
-        Assert(g.Block(now-1)=="处于保护间隔" && g.Block(now-2)=="保护状态异常","clock rollback");
+        Assert(g.Verified && g.Block(now)==StaleSession.Held && g.Block(now+TimeSpan.TicksPerDay)==StaleSession.Held,"no rearm by time alone");
+        Assert(g.Block(now-1)==StaleSession.Held && g.Block(now-2)=="保护状态异常","clock rollback");
         foreach(string bad in new[]{null,"","1|1|0|0|0",good+" ",good.Substring(1),good.Replace("|1|","|0|"),
                  new GuardState{FailStage=3}.Encode(),new GuardState{Proof=now+1}.Encode(),
                  new GuardState{Reserved=now+1}.Encode(),new GuardState{Reserved=long.MaxValue}.Encode()}){

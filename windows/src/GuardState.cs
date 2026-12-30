@@ -14,7 +14,8 @@ internal sealed class GuardState {
     internal int FailStage;
     internal bool Verified {get{return Available && Proof>0;}}
     internal DateTime LastVerified {get{return Local(Proof);}}
-    internal DateTime NextAllowed {get{return Reserved==0?DateTime.MinValue:Local(Reserved+TimeSpan.TicksPerDay);}}
+    // Only used to display the previous 1.5.0 worker in the new viewer.
+    internal DateTime LegacyNextAllowed {get{return Reserved==0?DateTime.MinValue:Local(Reserved+TimeSpan.TicksPerDay);}}
     static DateTime Local(long ticks){
         return ticks==0?DateTime.MinValue:new DateTime(ticks,DateTimeKind.Utc).ToLocalTime();
     }
@@ -22,7 +23,7 @@ internal sealed class GuardState {
         if(!Available || Proof>now || Reserved>now)return "保护状态异常";
         if(!Enabled)return "保护未开启";
         if(!Verified)return "未确认凭据";
-        if(Reserved!=0 && now-Reserved<TimeSpan.TicksPerDay)return "处于保护间隔";
+        if(Reserved!=0)return StaleSession.Held;
         return "";
     }
     internal string Encode(){
@@ -51,7 +52,7 @@ internal sealed class GuardState {
         }catch(IOException){}catch(UnauthorizedAccessException){}
         return new GuardState();
     }
-    static bool Update(bool reserve,bool verified,int stage=-1){
+    static bool Update(bool reserve,bool verified,int stage=-1,long release=0){
         try{
             if(!Installation.Present(FileName))return false;
             using(var file=File.Open(FileName,FileMode.Open,FileAccess.ReadWrite,FileShare.Read)){
@@ -61,7 +62,12 @@ internal sealed class GuardState {
                 long now=DateTime.UtcNow.Ticks;
                 var g=Decode(Encoding.ASCII.GetString(raw),now);
                 if(!g.Available)return false;
-                if(stage>=0)g.FailStage=stage;
+                // Clear only the exact reservation covered by the evidence.
+                // A newer incident must survive a late or overlapping worker.
+                if(release>0){
+                    if(g.Reserved!=release || now-release<TimeSpan.FromSeconds(StaleSession.WindowSeconds).Ticks)return false;
+                    g.Reserved=0;
+                }else if(stage>=0)g.FailStage=stage;
                 else if(reserve){
                     if(g.Block(now)!="")return false;
                     g.Reserved=now;
@@ -74,6 +80,7 @@ internal sealed class GuardState {
         }catch{return false;}
     }
     internal static bool Backoff(int stage){return Update(false,false,stage);}
+    internal static bool Rearm(long stamp){return stamp>0 && Update(false,false,-1,stamp);}
     internal static bool Reserve(){return Update(true,false);}
     internal static bool Record(bool success){return Update(false,success);}
 

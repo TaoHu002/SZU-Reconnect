@@ -50,7 +50,7 @@ internal sealed class Reading {
         "未见","发现进程","虚拟网卡开","未知","未测"});
     static readonly HashSet<string> Steps=new HashSet<string>(new[]{
         "临时等待已结束","重新观察","等待认证间隔","未确认凭据","保护未开启","保护状态异常","处于保护间隔","预检受限","预检未通过",
-        StaleSession.Sample,StaleSession.Marker,"额外复核未通过","重登条件不足","保护记录写入失败",
+        StaleSession.Held,StaleSession.Rearmed,"当前账号与配置不符",StaleSession.Sample,StaleSession.Marker,"额外复核未通过","重登条件不足","保护记录写入失败",
         "注销响应未确认","已尝试注销本机","仍在线","停止重登",
         "常规检查","认证在线但外网未通","复查认证","复查恢复","保持连接","下分钟再查",
         "确认掉线","已重新认证","正在重新认证","地址变化","本轮作废","本轮时间不足",
@@ -199,15 +199,16 @@ internal sealed class Reading {
                     return "保护记录不可用，本轮未自动注销。请检查后台文件和权限。";
                 if(Action.Contains("未确认凭据"))return "保存的凭据尚未验证，本轮保留在线会话。";
                 if(Action.Contains("保护未开启"))return "保护性重登已关闭。确认掉线后仍可按常规流程登录。";
-                if(Action.Contains("处于保护间隔"))return "本次处于 24 小时保护间隔，未再次注销。常规掉线登录不受此限制。";
+                if(Action.Contains(StaleSession.Held))return "本次故障已预留过重登，不再自动注销。认证和双站连续正常 3 分钟后重新启用。";
+                if(Action.Contains("处于保护间隔"))return "旧版记录，当时处于 24 小时保护间隔。";
                 if(Action.Contains("等待认证间隔"))return "上次认证仍在等待复查，本次保留在线会话。";
                 if(Action.Contains("等待人工验证")||Action.Contains("预检受限"))return "本轮未自动注销。请在校园网认证页核实账号及验证要求。";
                 if(Action.Contains("预检未通过")||Action.Contains("重登条件不足"))
                     return "网卡、会话或认证预检未通过，本次保留在线会话。";
                 if(Action.Contains("额外复核未通过"))return "线路或流量复核未通过，本次保留会话。请检查 VPN 和代理。";
-                if(Action.Contains(StaleSession.Marker))return "已预留本机重登机会。24 小时内不再自动注销，仍可常规登录。";
+                if(Action.Contains(StaleSession.Marker))return "已预留本机重登机会。请查看后续记录确认是否成功。";
                 if(Action.Contains("临时等待已结束"))return "上次认证等待期已结束。继续观察外网状态，暂不注销本机。";
-                if(Action.Contains(StaleSession.Sample))return "已记录双站连续超时。满 10 分钟后仍需核实线路、凭据及保护条件。";
+                if(Action.Contains(StaleSession.Sample))return "已记录双站超时。新版持续观察至少 3 分钟，再核实线路、凭据及保护条件。";
             }
             if((Code==40 || Code==42 || Code==43) && VpnHint)
                 return "校园认证仍在线，请核对 VPN、代理或校园网出口，暂不重复登录。";

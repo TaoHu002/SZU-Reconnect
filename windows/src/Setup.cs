@@ -71,7 +71,7 @@ internal sealed partial class Setup : Form {
             if(guardLoading||busy)return;
             SaveCaption();Message();
         };
-        tips.SetToolTip(guard,"外网持续超时且多项复核通过时，最多每 24 小时自动注销本机一次。可能中断远程连接。关闭不影响常规掉线重连。");
+        tips.SetToolTip(guard,"双站持续超时 3 分钟且复核通过时，每次故障最多注销一次。可能中断远程连接。关闭不影响常规掉线重连。");
         Add(save,LeftEdge,548,FieldWidth,48,buttonFont,8);
         Add(history,648,620,96,32,boldSmall,9);
         Add(remove,752,620,118,32,small,10);
@@ -296,7 +296,7 @@ internal sealed partial class Setup : Form {
         finally{if(!closing){Busy(false);UpdateStatus();}}
     }
     bool ConfirmGuard(){
-        return MessageBox.Show(this,"开启后，若校园网显示在线但外网持续超时，后台会在凭据已验证并通过多项复核后尝试注销本机并重新登录，24 小时内最多一次。\r\n\r\n这可能中断 UU、VPN 和下载。若登录失败，可能需要现场恢复。确定开启吗？",
+        return MessageBox.Show(this,"开启后，若校园网显示在线但双站持续超时至少 3 分钟，后台会在凭据已验证并通过多项复核后尝试注销本机并重新登录，每次故障最多一次。认证和双站连续正常 3 分钟后，才会处理下一次故障。\r\n\r\n这可能中断 UU、VPN 和下载。若登录失败，可能需要现场恢复。确定开启吗？",
             "开启保护性重登",MessageBoxButtons.YesNo,MessageBoxIcon.Warning,MessageBoxDefaultButton.Button2)==DialogResult.Yes;
     }
     async Task ApplyGuard(){
