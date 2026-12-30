@@ -1,68 +1,26 @@
-name: Build and verify macOS DMG
+name: Validate 1.6.0 DMG on Apple silicon
 on:
   workflow_dispatch:
-    inputs:
-      build_on_intel:
-        description: Start on Intel and verify on Apple silicon
-        type: boolean
-        default: false
-  push:
-    branches: [main]
-    paths:
-      - 'macos/src/**'
-      - 'macos/tests/**'
-      - 'macos/assets/**'
-      - 'macos/*.command'
-      - 'macos/Info.plist'
-
 permissions:
-  contents: read
-
+  actions: read
 jobs:
-  dmg:
-    runs-on: ${{ inputs.build_on_intel && 'macos-15-intel' || 'macos-26' }}
-    timeout-minutes: 15
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - name: Build universal app, run offline tests and verify mounted image
-        run: bash macos/package-dmg.command
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: macos-dmg
-          path: macos/build.*/SZU-Reconnect-macOS-*.dmg
-          if-no-files-found: error
-          retention-days: 7
-
-      - name: Render the offline preview
-        run: |
-          set -euo pipefail
-          app=(macos/build.*/"SZU Reconnect.app")
-          "${app[0]}/Contents/MacOS/SZUReconnect" --preview "$PWD/macos-preview.png"
-          test -s macos-preview.png
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: macos-preview
-          path: macos-preview.png
-          if-no-files-found: error
-          retention-days: 7
-
   verify:
-    name: Verify the same DMG on the other architecture
-    runs-on: ${{ inputs.build_on_intel && 'macos-26' || 'macos-15-intel' }}
-    needs: dmg
+    name: Mount the exact tested Intel build on Apple silicon
+    runs-on: macos-15
     timeout-minutes: 10
     steps:
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: macos-dmg
+          run-id: 52686422445
+          github-token: ${{ github.token }}
       - name: Mount and execute offline self-tests natively
         shell: bash
         run: |
           set -euo pipefail
-          test "$(uname -m)" = "${{ inputs.build_on_intel && 'arm64' || 'x86_64' }}"
+          test "$(uname -m)" = "arm64"
           image="$(find . -name '*.dmg' -type f)"
+          echo "2acf804981e529e07599d556c090d0d25ec029b34312aa0252e40a1153e59bd3  $image" | shasum -a 256 -c -
           shasum -a 256 "$image"
           hdiutil verify "$image"
           mount="$(mktemp -d)"
