@@ -72,6 +72,10 @@ int main(void){
     }
     uint8_t fake[]={198,18,1,1},real[]={10,1,2,3};
     assert(!portalAddress(fake)&&portalAddress(real));fake[1]=19;assert(!portalAddress(fake));
+    assert(timeoutPhase(0,0,0)==CheckDNS);
+    assert(timeoutPhase(.01,.05,0)==CheckRejected);
+    assert(timeoutPhase(.01,0,200)==CheckRejected);
+    assert(timeoutPhase(.01,0,0)==CheckTimeout);
     const int delays[]={300,600,1200,2400,3600,7200,7200};
     int stage=0;
     for(int i=0;i<7;i++){

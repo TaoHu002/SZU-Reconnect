@@ -15,7 +15,7 @@
     activityPane=[[RightPane alloc] initWithFrame:container.bounds];
     [container addSubview:activityPane];root=activityPane;
     [self label:@"连接概览" x:430 y:24 width:220 height:38 size:26 color:0x182342 bold:YES];
-    [self label:@"今日记录   /   本地时间" x:431 y:65 width:300 height:21 size:13 color:0x596984 bold:NO];
+    [self label:@"今日概况   ·   本地时间" x:431 y:65 width:300 height:21 size:13 color:0x596984 bold:NO];
     NSButton *reload=[self button:@"刷新记录" action:@selector(reloadHistory:) frame:box(744,26,130,44)];
     reload.controlSize=NSControlSizeLarge;
     NSArray *names=@[@"异常时段",@"估计异常时长",@"自动重连"];
@@ -24,10 +24,10 @@
         [self panel:box(x,99,140,83) fill:NSColor.controlBackgroundColor line:NSColor.separatorColor radius:14];
         [self label:names[i] x:x+14 y:111 width:118 height:19 size:13 color:0x596984 bold:NO];
         metrics[i]=[self label:@"—" x:x+14 y:135 width:119 height:39 size:22 color:0x182342 bold:YES];
-        metrics[i].textColor=i==2?NSColor.systemTealColor:NSColor.labelColor;
+        metrics[i].textColor=i==2?NSColor.systemGreenColor:NSColor.labelColor;
     }
     [self label:@"最近 24 小时" x:430 y:201 width:160 height:22 size:15 color:0x182342 bold:YES];
-    [self label:@"绿色正常   橙色部分可用   红色异常   灰色无记录" x:576 y:204 width:301 height:20 size:12 color:0x596984 bold:NO];
+    [self label:@"绿 正常    橙 部分可用    红 异常    灰 无记录" x:576 y:204 width:301 height:20 size:12 color:0x596984 bold:NO];
     for(int i=0;i<24;i++){
         [self panel:box(431+i*18.4,232,15,22) fill:NSColor.separatorColor line:NSColor.clearColor radius:4];
         bars[i]=(NSBox *)root.subviews.lastObject;
@@ -63,6 +63,7 @@
     for(NSString *line in lines){
         if(!term.length||[line localizedCaseInsensitiveContainsString:term])[visible addObject:line];
     }
+    [list setTextColor:NSColor.labelColor];
     list.string=visible.count?[visible componentsJoinedByString:@"\n"]:
         term.length?@"没有符合条件的记录。":@"还没有检查记录。请先配置后台，再等待下一轮检查。";
     [list scrollRangeToVisible:NSMakeRange(0,0)];
@@ -73,17 +74,17 @@
     if(preview){
         NSMutableArray *demo=[NSMutableArray array];
         for(int i=1439;i>=0;i--){
-            int c=i>=12&&i<18?40:i==11?1:i==180?43:0;
+            int c=i>=1&&i<7?40:i==0?1:i==180?43:0;
             [demo addObject:@[NUM(now-i*60),NUM(c),NUM(c==40?-2:1),NUM(c==40||c==43?-2:1),NUM(c==1?7:0),@0]];
         }
         rows=demo;
     }else rows=readChecks();
     NSDate *midnight=[NSCalendar.currentCalendar startOfDayForDate:NSDate.date];
     NSDictionary *d=summaryFor(rows,now,(long long)midnight.timeIntervalSince1970);
-    metrics[0].stringValue=F(@"%lld 段",VAL(d,@"outages"));
-    metrics[1].stringValue=F(@"%lld 分钟",VAL(d,@"duration")/60);
-    metrics[2].stringValue=F(@"%lld 次",VAL(d,@"logins"));
-    NSArray *colors=@[NSColor.separatorColor,NSColor.systemTealColor,NSColor.systemOrangeColor,NSColor.systemRedColor];
+    metrics[0].stringValue=!rows.count?@"—":F(@"%lld 段",VAL(d,@"outages"));
+    metrics[1].stringValue=!rows.count?@"—":F(@"%lld 分钟",VAL(d,@"duration")/60);
+    metrics[2].stringValue=!rows.count?@"—":F(@"%lld 次",VAL(d,@"logins"));
+    NSArray *colors=@[NSColor.separatorColor,rgb(0x19ae92),NSColor.systemOrangeColor,NSColor.systemRedColor];
     NSArray *labels=@[@"无记录",@"正常",@"部分可用",@"异常"];
     for(int i=0;i<24;i++){
         int level=[d[@"hours"][i] intValue];
@@ -94,7 +95,7 @@
     for(NSArray *r in [rows reverseObjectEnumerator]){
         int c=[r[Result] intValue],e=[r[Events] intValue];
         NSString *note=e&2?@"保护性重登":e&1?@"已预留重登":e&8?@"保护已恢复":
-            e&16?@"复核未通过":e&4?@"已提交认证":e&32?@"网卡 DNS":@"";
+            e&16?@"复核未通过":e&4?@"已提交认证":@"";
         NSString *sites=[r[SiteA] intValue]?F(@"%@/%@",probeLabel([r[SiteA] intValue]),probeLabel([r[SiteB] intValue])):@"";
         [formatted addObject:F(@"%@  #%-2d  %@  %@  %@%@",stamp([r[Stamp] longLongValue]),c,
             descriptionFor(c),sites,note,[r[Locked] intValue]?@" 暂停":@"")];

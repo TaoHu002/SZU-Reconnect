@@ -1,6 +1,7 @@
 // A short-lived launchd invocation observes one interface. Only a healthy
 // portal AND external check clears the retry or manual intervention latch.
 static int attempts,stage,hold,a,b,events;
+static BOOL repeatedOnce;
 static long long last,healthy;
 static Protection guard;
 static long long previous;
@@ -9,7 +10,7 @@ static int persist(int code,long long now){
     NSDictionary *d=record(now,code,attempts,last,stage,hold,healthy,a,b);
     NSMutableDictionary *status=[withGuard(d,guard) mutableCopy];
     status[@"version"]=NUM(160);
-    status[@"events"]=NUM(events);
+    status[@"events"]=NUM(events&31);
     d=status;
     return validState(d)&&saveStatus(d)?code:31;
 }
@@ -49,6 +50,7 @@ static int recover(NSString *nic,NSString *ip,long long since){
     if(authSignal==44)return guardFailure(44);
     NSString *token=textval(challenge,@"challenge");
     char h[33],info[8192],sum[41];
+    if(challengeSignal(challenge)==44)return guardFailure(44);
     if(authSignal||!EQ(textval(challenge,@"client_ip"),ip)||
        !EQ(textval(challenge,@"error"),@"ok")||EQ(textval(challenge,@"res"),@"fail")||
        !boundedText(token)||!login_fields(UTF(user),UTF(pw),UTF(ip),UTF(ac),UTF(token),h,info,sum))return report(40);
@@ -103,6 +105,8 @@ static int online(NSString *nic,NSString *ip,BOOL submitted){
        !guard.baseline||now-guard.baseline>=86400)return report(code);
     // Repeat both timeouts on the same address. Mixed observations never
     // count toward either sustained failure or stable recovery.
+    if(repeatedOnce)return report(40);
+    repeatedOnce=YES;
     int repeated=probe(ip);
     if(!EQ(address(nic),ip))return report(10);
     if(authSignal==44)return guardFailure(44);
@@ -133,7 +137,7 @@ static int observed(int code,NSString *nic,NSString *ip){
     return report(code);
 }
 static int checkOnce(NSDictionary *old){
-    guard=(Protection){0};previous=0;events=0;
+    guard=(Protection){0};previous=0;events=0;repeatedOnce=NO;
     a=b=stage=hold=attempts=0;last=healthy=0;
     if(!validState(old)){attempts=3;last=time(NULL);hold=48;}
     else {
@@ -176,9 +180,7 @@ static int authenticate(NSString *nic,NSString *ip){
     char h[33],info[8192],sum[41];
     if(authSignal)return observed(14,nic,ip);
     if(!EQ(address(nic),ip))return report(10);
-    NSString *err=textval(challenge,@"error");
-    if(([err length] && !EQ(err,@"ok") && !EQ(err,@"success")) || EQ(textval(challenge,@"res"),@"fail"))
-        return stopLogin(44);
+    if(challengeSignal(challenge)==44)return stopLogin(44);
     if(!boundedText(token) ||
        (GET(challenge,@"client_ip")&&![GET(challenge,@"client_ip") isKindOfClass:[NSString class]]) ||
        ([match length]&&!EQ(match,ip)) || !login_fields(UTF(u),UTF(pw),UTF(ip),UTF(ac),UTF(token),h,info,sum))return waitForService();

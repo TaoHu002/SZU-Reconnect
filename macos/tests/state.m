@@ -67,6 +67,8 @@ int main(void){
         assert(!validState(broken));
         assert(!protection(decode(configuredState(good,YES,YES,NO))).enabled);
         assert(holdReason(decode(configuredState(locked,YES,YES,YES)))==44);
+        assert(challengeSignal(@{@"res":@"denied"})==44);
+        assert(challengeSignal(@{@"error":@"ok"})==0);
         assert(loginSignal(@{@"res":@"denied"})==44);
         assert(loginSignal(@{@"error":@"unexpected_failure"})==44);
         assert(loginSignal(@{@"error":@"server busy"})==45);

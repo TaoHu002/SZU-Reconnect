@@ -35,6 +35,12 @@ static inline int replyOK(const uint8_t *p,size_t n,int expected){
 
 enum { CheckDNS=-3, CheckTimeout=-2, CheckRejected=-1, CheckSkipped=0, CheckPassed=1 };
 
+static inline int timeoutPhase(double dns,double tcp,int status){
+    if(status!=0||tcp!=0)return CheckRejected;
+    if(dns==0)return CheckDNS;
+    return dns>0&&dns<=5?CheckTimeout:CheckRejected;
+}
+
 static inline int wanCode(int a,int b,int afterLogin){
     if(a==CheckPassed || b==CheckPassed){
         if(afterLogin)return 1;

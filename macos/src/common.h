@@ -85,6 +85,13 @@ static inline BOOL confirmedReply(NSDictionary *d){
     BOOL accepted=EQ(res,@"ok")||EQ(res,@"success")||EQ(res,@"login_ok");
     return (EQ(error,@"ok")||EQ(error,@"success"))?(!res.length||accepted):(!error.length&&accepted);
 }
+static inline int challengeSignal(NSDictionary *d){
+    int known=authResponse(d);if(known)return known;
+    NSString *error=textval(d,@"error").lowercaseString,*result=textval(d,@"res").lowercaseString;
+    if((error.length&&!EQ(error,@"ok")&&!EQ(error,@"success"))||
+       EQ(result,@"fail")||EQ(result,@"error")||EQ(result,@"denied"))return 44;
+    return 0;
+}
 static inline int loginSignal(NSDictionary *d){
     if(!d)return 0;
     int signal=authResponse(d);if(signal)return signal;

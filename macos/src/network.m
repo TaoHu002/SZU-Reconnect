@@ -54,10 +54,10 @@ static NSString *escaped(NSString *s){
 // Each UI check uses its own thread. Keep response metadata separate from
 // the (sensitive) payload and never let an external probe set a login hold.
 static _Thread_local int transfer, httpCode, authSignal;
-static _Thread_local int scoped;
+static _Thread_local int scoped,timeoutKind;
 static NSString *bindingKey(void){return @"szu.portal.ipv4";}
 static NSString *fetch(NSString *ip,NSString *url,int expected){
-    transfer=-1;httpCode=0;authSignal=0;
+    transfer=-1;httpCode=0;authSignal=0;timeoutKind=CheckRejected;
     if(!ip||!url||[url containsString:@"\n"]||[url containsString:@"\r"]||[url containsString:@"\""])return nil;
     NSData *config=DATA(F(@"url = \"%@\"\n",url));
     if(!config||[config length]>12000)return nil;
@@ -65,7 +65,7 @@ static NSString *fetch(NSString *ip,NSString *url,int expected){
     NSPipe *input=[NSPipe pipe],*output=[NSPipe pipe];
     [task setLaunchPath:@"/usr/bin/curl"];
     NSMutableArray *args=[@[@"-q",@"-4",@"--silent",@"--max-time",@"5",@"--max-filesize",@"65536",
-        @"--noproxy",@"*",@"--interface",ip,@"--proto",@"=https",@"-w",@"\n%{http_code}",@"--config",@"-"] mutableCopy];
+        @"--noproxy",@"*",@"--interface",ip,@"--proto",@"=https",@"-w",@"\n%{http_code}\n%{time_namelookup} %{time_connect}",@"--config",@"-"] mutableCopy];
     NSString *peer=NSThread.currentThread.threadDictionary[bindingKey()];
     if(peer&&[url hasPrefix:HOST]){
         [args addObject:@"--resolve"];[args addObject:F(@"net.szu.edu.cn:443:%@",peer)];
@@ -80,7 +80,7 @@ static NSString *fetch(NSString *ip,NSString *url,int expected){
     [[input fileHandleForWriting] closeFile];
     // Also enforce the limit on chunked responses with no Content-Length.
     NSFileHandle *reader=[output fileHandleForReading];
-    uint8_t bytes[MaxBody+Trailer+1];
+    uint8_t bytes[MaxBody+Trailer+64];
     size_t used=0;
     while(used<sizeof bytes){
         ssize_t n=read([reader fileDescriptor],bytes+used,sizeof bytes-used);
@@ -92,7 +92,18 @@ static NSString *fetch(NSString *ip,NSString *url,int expected){
     [reader closeFile];[task waitUntilExit];
     if(!wrote)return nil;
     transfer=[task terminationStatus];
+    // curl code 28 covers DNS, TCP, TLS and reads. Only unanswered
+    // connections count towards an outage, never a slow DNS or HTTPS reply.
+    if(used>=sizeof bytes)return nil;
+    size_t split=used;
+    while(split&&bytes[split-1]!='\n')--split;
+    if(!split||used-split>48||memchr(bytes+split,0,used-split))return nil;
+    char times[50]={0};memcpy(times,bytes+split,used-split);
+    double dns=0,tcp=0;char extra;
+    if(sscanf(times,"%lf %lf%c",&dns,&tcp,&extra)!=2)return nil;
+    used=split-1;
     httpCode=szuHttpStatus(bytes,used);
+    if(transfer==28)timeoutKind=timeoutPhase(dns,tcp,httpCode);
     if(transfer||!replyOK(bytes,used,expected))return nil;
     return STR([NSData dataWithBytes:bytes length:used-Trailer]);
 }
@@ -134,7 +145,8 @@ static NSString *onlineUser;
 static long long onlineSince;
 static uint64_t started;
 static BOOL enoughTime(void){
-    return scoped==1&&clock_gettime_nsec_np(CLOCK_MONOTONIC_RAW)-started<30000000000ULL;
+    if(scoped!=1)return NO;
+    return clock_gettime_nsec_np(CLOCK_MONOTONIC_RAW)-started<30000000000ULL;
 }
 #endif
 static int probe(NSString *ip){
@@ -181,7 +193,7 @@ static int wanProbe(NSString *ip,int index){
                          fetch(ip,@"https://connectivitycheck.platform.hicloud.com/generate_204",204);
     if(page && (!index || [page containsString:@"<body>Success</body>"]))return CheckPassed;
     if(transfer==6)return CheckDNS;
-    if(transfer==28)return CheckTimeout;
+    if(transfer==28)return timeoutKind;
     return CheckRejected;
 }
 #ifndef DAEMON

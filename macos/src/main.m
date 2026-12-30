@@ -158,7 +158,7 @@ static NSString *stamp(long long value){
     [self label:@"SZU Reconnect" x:62 y:30 width:213 height:27 size:18 color:0xffffff bold:YES];
     [self label:@"v1.6.0" x:320 y:34 width:62 height:18 size:13 color:0xc2d5ff bold:YES];
     [self label:@"校园网自动重连" x:28 y:79 width:345 height:47 size:32 color:0xffffff bold:YES];
-    [self label:@"深圳大学   /   教学办公区有线网络" x:30 y:132 width:345 height:24 size:15 color:0xd6e4ff bold:NO];
+    [self label:@"深圳大学   ·   教学办公区有线网络" x:30 y:132 width:345 height:24 size:15 color:0xd6e4ff bold:NO];
 
     [self panel:box(22,296,356,282) fill:[rgb(0x0c1737) colorWithAlphaComponent:0.91]
             line:[rgb(0xccddff) colorWithAlphaComponent:0.29] radius:19];
@@ -342,7 +342,9 @@ static NSString *stamp(long long value){
     [self renderRecord:withGuard(timeout,demo) installed:YES remnants:YES now:now];
     if(!EQ([guardLabel stringValue],@"等待稳定恢复"))return NO;
     [protect setState:NSControlStateValueOn];
-    sample=withGuard(sample,demo);
+    NSMutableDictionary *display=[withGuard(sample,demo) mutableCopy];
+    display[@"version"]=NUM(160);
+    sample=display;
     NSDictionary *cooldown=record(now,45,0,now,1,0,0,0,0);
     [self renderRecord:cooldown installed:YES remnants:YES now:now+15];
     if(![[advice stringValue] containsString:@"04:45"])return NO;
@@ -354,6 +356,7 @@ static NSString *stamp(long long value){
     query.stringValue=@"#40";[self filterRows:nil];
     if(![list.string containsString:@"超时"]||[list.string containsString:@"#0 "])return NO;
     query.stringValue=@"";[self filterRows:nil];
+    if(![foot.stringValue containsString:@"v1.6.0"])return NO;
     [window displayIfNeeded];[root layoutSubtreeIfNeeded];
     NSRect area=[root bounds];
     NSBitmapImageRep *rep=[root bitmapImageRepForCachingDisplayInRect:area];
