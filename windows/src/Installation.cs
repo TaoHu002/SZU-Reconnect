@@ -71,6 +71,7 @@ internal static class Installation {
             new NTAccount(uid).Translate(typeof(SecurityIdentifier)).Equals(Campus.Account);
         if(!correctUser || (int)def.Actions.Count!=1 ||
            !string.Equals((string)def.Actions.Item(1).Path,Campus.Binary,StringComparison.OrdinalIgnoreCase) ||
+           !string.Equals((string)def.Actions.Item(1).WorkingDirectory,Campus.Dir,StringComparison.OrdinalIgnoreCase) ||
            (string)def.Actions.Item(1).Arguments!="--tick")
             throw new InvalidOperationException("存在其他同名任务，未修改");
         return task;
@@ -208,10 +209,35 @@ internal static class Installation {
             }finally{if(!(bool)task.Enabled)task.Enabled=true;}
         }
     }
+    internal static bool PrivateCredential(FileSecurity acl){
+        // Machine-scope DPAPI relies on file permissions for isolation.
+        var raw=new RawSecurityDescriptor(acl.GetSecurityDescriptorBinaryForm(),0);
+        if(raw.DiscretionaryAcl==null)return false;
+        foreach(FileSystemAccessRule rule in acl.GetAccessRules(true,true,typeof(SecurityIdentifier))){
+            if(rule.AccessControlType!=AccessControlType.Allow)continue;
+            if(!rule.IdentityReference.Equals(Admins) && !rule.IdentityReference.Equals(SystemUser) &&
+               !rule.IdentityReference.Equals(Campus.Account))return false;
+        }
+        return true;
+    }
+    internal static byte[] LoadCredential(){
+        if(!Present(Campus.Vault,true)||!Present(Campus.Key))throw new FileNotFoundException();
+        using(var file=File.Open(Campus.Key,FileMode.Open,FileAccess.Read,FileShare.Read)){
+            if(file.Length<1 || file.Length>65536 || !PrivateCredential(file.GetAccessControl()))
+                throw new InvalidDataException("保存的配置或访问权限异常");
+            var data=new byte[(int)file.Length];int at=0;
+            while(at<data.Length){
+                int n=file.Read(data,at,data.Length-at);
+                if(n==0)throw new EndOfStreamException();
+                at+=n;
+            }
+            return ProtectedData.Unprotect(data,null,DataProtectionScope.LocalMachine);
+        }
+    }
     static bool SameConfiguration(byte[] candidate){
         if(!Present(Campus.Key))return false;
         byte[] existing;
-        try{existing=ProtectedData.Unprotect(File.ReadAllBytes(Campus.Key),null,DataProtectionScope.LocalMachine);}
+        try{existing=LoadCredential();}
         catch(CryptographicException){return false;}
         try{
             byte[] plain=ProtectedData.Unprotect(candidate,null,DataProtectionScope.LocalMachine);
@@ -228,6 +254,8 @@ internal static class Installation {
         if(!Campus.IsAdmin())throw new UnauthorizedAccessException();
         if(string.IsNullOrWhiteSpace(name)||string.IsNullOrEmpty(pwd) || name.Contains("\0") || pwd.Contains("\0"))
             throw new ArgumentException();
+        if(Encoding.UTF8.GetByteCount(name)>512 || Encoding.UTF8.GetByteCount(pwd)>512)
+            throw new ArgumentException("账号或密码过长");
         byte[] raw=Encoding.UTF8.GetBytes(name+"\0"+pwd),encrypted;
         try{encrypted=ProtectedData.Protect(raw,null,DataProtectionScope.LocalMachine);}
         finally{Array.Clear(raw,0,raw.Length);}

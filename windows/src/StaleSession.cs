@@ -48,7 +48,7 @@ internal static class StaleSession {
                (r[1]=="0" && (r[10].Contains("复查恢复") || r[10].Contains("复查认证"))))return false;
             var at=DateTime.ParseExact(r[0],Journal.Stamp,CultureInfo.InvariantCulture);
             double gap=(newer-at).TotalSeconds;
-            if(gap<=0 || gap>90 || TimeZoneInfo.Local.IsAmbiguousTime(at) ||
+            if(gap<35 || gap>90 || TimeZoneInfo.Local.IsAmbiguousTime(at) ||
                TimeZoneInfo.Local.IsInvalidTime(at) || at.ToUniversalTime().Ticks<reserved)return false;
             if(++count>=3 && (now-at).TotalSeconds>=WindowSeconds)return true;
             newer=at;
@@ -70,7 +70,8 @@ internal static class StaleSession {
         bool sustained=false;
         foreach(var r in rows){
             DateTime at=DateTime.ParseExact(r[0],Journal.Stamp,CultureInfo.InvariantCulture);
-            if(at>newer)return false;
+            if(at>newer || TimeZoneInfo.Local.IsAmbiguousTime(at) ||
+               TimeZoneInfo.Local.IsInvalidTime(at))return false;
             if((now-at).TotalHours>=24)break;
             if(r[10].Contains(Marker))return false;
             if(!sustained){

@@ -9,11 +9,11 @@ internal static partial class Ui {
     const string Preference=@"HKEY_CURRENT_USER\Software\SZUReconnect";
     internal static bool Dark {get;private set;}
     internal static string Mode {get;private set;}
-    internal static Color Surface {get{return Dark?Color.FromArgb(31,37,53):Color.White;}}
-    internal static Color Rail {get{return Dark?Color.FromArgb(24,29,43):Color.FromArgb(252,253,255);}}
-    internal static Color Selected {get{return Dark?Color.FromArgb(49,58,98):Color.FromArgb(232,237,255);}}
+    internal static Color Surface {get{return Dark?Color.FromArgb(26,37,56):Color.White;}}
+    internal static Color Rail {get{return Dark?Color.FromArgb(18,28,46):Color.FromArgb(255,255,255);}}
+    internal static Color Selected {get{return Dark?Color.FromArgb(49,58,98):Color.FromArgb(227,239,255);}}
     internal static Color Segment {get{return Dark?Color.FromArgb(22,27,40):Color.FromArgb(237,241,250);}}
-    internal static Color Primary {get{return Dark?Color.FromArgb(77,92,227):Color.FromArgb(60,76,221);}}
+    internal static Color Primary {get{return Dark?Color.FromArgb(53,94,206):Color.FromArgb(45,85,204);}}
     internal static Color WarningTint {get{return Dark?Color.FromArgb(65,51,36):Color.FromArgb(255,244,222);}}
     internal static Color GoodTint {get{return Dark?Color.FromArgb(27,62,59):Color.FromArgb(227,248,239);}}
     internal static Color ErrorTint {get{return Dark?Color.FromArgb(69,39,51):Color.FromArgb(255,240,240);}}

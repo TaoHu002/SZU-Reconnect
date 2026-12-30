@@ -19,7 +19,7 @@ internal sealed partial class Setup {
             Ui.DrawText(g,Text,f.caption,Ui.Rect(42,5,82,24),ink);
             Ui.DrawText(g,!Enabled&&f.Switching?"切换网卡后可修改":!Enabled&&!f.busy?"请先核对后台版本及状态":
                 f.GuardChanged?(Checked?"保存后开启":"保存后关闭"):f.Maintain?(Checked?"已开启":"已关闭"):Checked?"保存后开启":"可选",f.small,Ui.Rect(122,5,237,24),Ui.Muted);
-            Ui.DrawText(g,"超时 3 分钟且复核通过后重登，可能中断远程。",f.small,
+            Ui.DrawText(g,"双站持续超时并通过复核后重登，可能中断远程。",f.small,
                 Ui.Rect(42,27,331,25),Ui.HintInk);
             Ui.Fill(g,Ui.Rect(377,17,42,24),12,!Enabled?Ui.Border:Checked?Ui.Primary:Ui.Hint);
             Ui.Fill(g,Ui.Rect(Checked?398:380,20,18,18),9,Color.White);
@@ -60,8 +60,12 @@ internal sealed partial class Setup {
         var foot=Ui.Rect(0,501,400,175);
         using(var fade=new LinearGradientBrush(foot,Color.FromArgb(0,14,24,84),Color.FromArgb(218,14,24,84),90f))
             g.FillRectangle(fade,foot);
-        Ui.Symbol(g,"shield",Ui.Px(32),Ui.Px(625),Ui.Px(19),Color.White);
-        Ui.DrawText(g,"本机加密保存   ·   仅用于深大认证",small,Ui.Rect(59,620,313,30),Color.White);
+        Ui.Box(g,Ui.Rect(25,566,350,85),17,Color.FromArgb(207,13,34,74),Color.FromArgb(56,204,226,255));
+        Ui.Symbol(g,"clock",Ui.Px(43),Ui.Px(581),Ui.Px(18),Color.FromArgb(129,245,219));
+        Ui.DrawText(g,"每分钟检查   ·   关闭窗口后继续运行",boldSmall,Ui.Rect(72,575,288,30),Color.White);
+        using(var p=new Pen(Color.FromArgb(60,220,233,255)))g.DrawLine(p,Ui.Px(44),Ui.Px(608),Ui.Px(352),Ui.Px(608));
+        Ui.Symbol(g,"shield",Ui.Px(43),Ui.Px(619),Ui.Px(18),Color.FromArgb(129,245,219));
+        Ui.DrawText(g,"本机加密保存   ·   仅用于深大认证",small,Ui.Rect(72,613,288,30),Color.White);
         g.Restore(state);
         Ui.DrawText(g,"连接设置",heading,Ui.Rect(LeftEdge,17,240,40),Ui.Ink);
         Ui.DrawText(g,"深圳大学   /   教学办公区有线网络",body,Ui.Rect(LeftEdge,55,FieldWidth,24),Ui.Muted);

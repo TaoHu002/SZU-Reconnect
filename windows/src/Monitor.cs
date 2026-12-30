@@ -159,6 +159,7 @@ static partial class Campus {
     static int Tick(string previous){
         clock.Start();
         if(!retry.Load(previous)){health.Note("重试状态损坏，暂停认证");return 48;}
+        if(retry.Reanchor(DateTime.UtcNow.Ticks))health.Note("时间回拨，重新计时");
         health.Inspect();
         try{selectedId=File.ReadAllText(AdapterFile).Trim();}catch{return 26;}
         Guid guid;if(!Guid.TryParse(selectedId,out guid))return 26;

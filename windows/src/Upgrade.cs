@@ -10,12 +10,13 @@ internal static class Upgrade {
     const string V110="1CBDF8CCE3F5C94B9DDA5D79A872BDFAA456DE74EF883825C0B0CCEADF829445";
     const string V120="66467EEBB066F76E72EE23EC9B0FB6D9F80031E333C10626ADDDDEB4169C58E9";
     const string V121="5FE8CDF5C8721B4FF83C03A27A5D30B8833BB3E7836BE638093EB12525E8415B";
+    const string V151="5E2616CA4910A03714F9602AD5C9625FCEF5E51E6E5B270A7560F97B92C91084";
     const string V150="3F4E23DE460A6BC6547D03BF765FFBDFE7B96D440682C778CD852675C6741130";
     const string V141="F708F5C459E2C62ED926DB0EE5F8E78236ADED4AE91BDCA57C51765D5B0FC93B";
     const string V140="884312294061E17B6B8F6EFECADA335BD25FA3DB0303EDA4A787BF4AB7180AF0";
     const string V130="0D6B0FE63ADF9361BCABDEDDA12B38A56D8EB9FFAD7F18812FD8150BF575141E";
     internal static bool Offered(string version){
-        return version=="1.1.0.0" || version=="1.2.0.0" || version=="1.2.1.0" || version=="1.3.0.0" || version=="1.4.0.0" || version=="1.4.1.0" || version=="1.5.0.0";
+        return version=="1.1.0.0" || version=="1.2.0.0" || version=="1.2.1.0" || version=="1.3.0.0" || version=="1.4.0.0" || version=="1.4.1.0" || version=="1.5.0.0" || version=="1.5.1.0";
     }
     internal static string Error(int exit){
         switch(exit){
@@ -33,7 +34,7 @@ internal static class Upgrade {
         using(var stream=File.Open(file,FileMode.Open,FileAccess.Read,FileShare.ReadWrite|FileShare.Delete))
         using(var sha=SHA256.Create())return BitConverter.ToString(sha.ComputeHash(stream)).Replace("-","");
     }
-    internal static bool Supported(string fingerprint){return fingerprint==V110 || fingerprint==V120 || fingerprint==V121 || fingerprint==V130 || fingerprint==V140 || fingerprint==V141 || fingerprint==V150;}
+    internal static bool Supported(string fingerprint){return fingerprint==V110 || fingerprint==V120 || fingerprint==V121 || fingerprint==V130 || fingerprint==V140 || fingerprint==V141 || fingerprint==V150 || fingerprint==V151;}
 
     // The previous build already wrote logs. A pre-existing valid row is not
     // evidence of success: require a new, complete, matching status and record.
@@ -84,7 +85,7 @@ internal static class Upgrade {
                         step=8;
                         // 1.5.0 already has the protected guard record. Do not
                         // infer settings, login proof or throttling from history.
-                        if(installed==V150){
+                        if(installed==V150 || installed==V151){
                             if(!Installation.Present(GuardState.FileName) || !GuardState.Current().Available)
                                 throw new InvalidDataException("原保护记录无法核实");
                         }else GuardState.Stage(files,GuardState.Legacy(installed==V141));

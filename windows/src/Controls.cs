@@ -5,13 +5,13 @@ using System.Windows.Forms;
 
 internal static partial class Ui
 {
-    public static Color Ink {get{return Dark?Color.FromArgb(235,240,253):Color.FromArgb(24,35,66);}}
-    public static Color Muted {get{return Dark?Color.FromArgb(169,182,210):Color.FromArgb(94,108,137);}}
+    public static Color Ink {get{return Dark?Color.FromArgb(235,240,253):Color.FromArgb(23,40,69);}}
+    public static Color Muted {get{return Dark?Color.FromArgb(169,182,210):Color.FromArgb(79,99,129);}}
     public static Color Hint {get{return Dark?Color.FromArgb(152,166,196):Color.FromArgb(105,119,150);}}
-    public static Color Blue {get{return Dark?Color.FromArgb(159,177,255):Color.FromArgb(60,76,221);}}
+    public static Color Blue {get{return Dark?Color.FromArgb(159,177,255):Color.FromArgb(42,83,207);}}
     public static Color Danger {get{return Dark?Color.FromArgb(255,140,148):Color.FromArgb(181,46,58);}}
     public static Color Border {get{return Dark?Color.FromArgb(65,76,102):Color.FromArgb(209,217,233);}}
-    public static Color Canvas {get{return Dark?Color.FromArgb(17,21,33):Color.FromArgb(244,247,253);}}
+    public static Color Canvas {get{return Dark?Color.FromArgb(13,20,34):Color.FromArgb(241,245,252);}}
     public static Color Edge {get{return Dark?Color.FromArgb(50,60,83):Color.FromArgb(222,229,244);}}
     public static Color Green {get{return Dark?Color.FromArgb(86,218,184):Color.FromArgb(5,119,97);}}
     public static Color Amber {get{return Dark?Color.FromArgb(255,195,111):Color.FromArgb(160,89,6);}}
@@ -191,6 +191,16 @@ internal sealed class ActionButton : Button
         UseVisualStyleBackColor=false;Cursor=Cursors.Hand;
         SetStyle(ControlStyles.UserPaint|ControlStyles.AllPaintingInWmPaint|ControlStyles.OptimizedDoubleBuffer,true);
     }
+    void Accent(Graphics g,Color bg){
+        if(!Enabled || pressed || Width<=1){Ui.Fill(g,ClientRectangle,11,bg);return;}
+        var left=hover?Color.FromArgb(31,78,184):Color.FromArgb(37,103,214);
+        var right=hover?Color.FromArgb(56,50,180):Color.FromArgb(72,67,209);
+        using(var shape=Ui.Round(ClientRectangle,11))
+        using(var grad=new LinearGradientBrush(ClientRectangle,left,right,18f)){
+            var old=g.SmoothingMode;g.SmoothingMode=SmoothingMode.AntiAlias;
+            g.FillPath(grad,shape);g.SmoothingMode=old;
+        }
+    }
     protected override void OnMouseEnter(EventArgs e){hover=true;Invalidate();base.OnMouseEnter(e);}
     protected override void OnMouseLeave(EventArgs e){hover=pressed=false;Invalidate();base.OnMouseLeave(e);}
     protected override void OnMouseDown(MouseEventArgs e){pressed=true;Invalidate();base.OnMouseDown(e);}
@@ -201,9 +211,9 @@ internal sealed class ActionButton : Button
         var fg=Enabled?(Kind=="remove"?(hover?Ui.Danger:Ui.Muted):Ui.Blue):Ui.Hint;
         if(Kind=="nav"||Kind=="current"){
             bool selected=Kind=="current";
-            var ink=!Enabled?Ui.Hint:selected?Ui.Blue:hover?Ui.Ink:Ui.HintInk;
-            if(selected||hover||pressed)Ui.Fill(g,ClientRectangle,10,selected||pressed?Ui.Selected:Ui.Tint);
-            if(selected)Ui.Fill(g,new Rectangle(0,Ui.Px(12),Ui.Px(3),Height-Ui.Px(24)),2,Ui.Blue);
+            var ink=!Enabled?Ui.Hint:selected?Color.White:hover?Ui.Ink:Ui.HintInk;
+            if(selected)Accent(g,Ui.Primary);else if(hover||pressed)Ui.Fill(g,ClientRectangle,10,Ui.Tint);
+            if(selected)Ui.Fill(g,new Rectangle(Width-Ui.Px(19),Height/2-Ui.Px(3),Ui.Px(6),Ui.Px(6)),3,Color.FromArgb(119,245,218));
             Ui.Symbol(g,Glyph,Ui.Px(15),(Height-Ui.Px(19))/2,Ui.Px(19),ink);
             Ui.DrawText(g,Text,Font,new Rectangle(Ui.Px(48),0,Width-Ui.Px(57),Height),ink);
         }else if(Kind=="choice"||Kind=="chosen"){
@@ -216,14 +226,14 @@ internal sealed class ActionButton : Button
             var bg=solid?(Enabled?(pressed?Color.FromArgb(40,57,182):hover?Color.FromArgb(45,62,204):Ui.Primary):Ui.Hint):
                 active?Ui.ActiveSegment:hover||pressed?Ui.Tint:segmented?tint:Kind=="soft"?BackColor:Ui.Surface;
             var icon=solid?Color.White:!Enabled?Ui.Hint:active||hover?Ui.Blue:segmented?Ui.Muted:Ui.Ink;
-            Ui.Box(g,ClientRectangle,segmented?7:10,bg,solid||Kind=="segment"||Kind=="soft"?Color.Transparent:Ui.Border);
+            if(solid)Accent(g,bg);else Ui.Box(g,ClientRectangle,segmented?7:10,bg,solid||Kind=="segment"||Kind=="soft"?Color.Transparent:Ui.Border);
             int label=TextRenderer.MeasureText(Text,Font,Size.Empty,TextFormatFlags.NoPadding).Width;
             int offset=Glyph==""?0:Ui.Px(24);
             if(offset>0)Ui.Symbol(g,Glyph,(Width-label-offset)/2,(Height-Ui.Px(17))/2,Ui.Px(17),icon);
             Ui.DrawText(g,Text,Font,new Rectangle(offset,0,Width-offset,Height),icon,true);
         }else if(Kind=="primary"){
             var bg=!Enabled?Color.FromArgb(155,170,208):pressed?Color.FromArgb(32,61,177):hover?Color.FromArgb(37,73,205):Ui.Primary;
-            Ui.Box(g,ClientRectangle,10,bg,Color.Transparent);
+            Accent(g,bg);
             var area=ClientRectangle;
             if(Enabled){
                 int w=TextRenderer.MeasureText(Text,Font,Size.Empty,TextFormatFlags.NoPadding).Width;
@@ -244,7 +254,7 @@ internal sealed class ActionButton : Button
             Ui.DrawText(g,Text,Font,new Rectangle(Glyph==""?0:Ui.Px(23),0,Width-(Glyph==""?0:Ui.Px(23)),Height),fg,true);
         }
         if(Focused && ShowFocusCues && Kind!="adapter")
-            ControlPaint.DrawFocusRectangle(g,Rectangle.Inflate(ClientRectangle,-4,-4),Kind=="primary"||Kind=="solid"?Color.White:Ui.Blue,BackColor);
+            ControlPaint.DrawFocusRectangle(g,Rectangle.Inflate(ClientRectangle,-4,-4),Kind=="primary"||Kind=="solid"||Kind=="current"?Color.White:Ui.Blue,BackColor);
     }
 }
 

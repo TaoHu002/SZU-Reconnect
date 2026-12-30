@@ -13,8 +13,8 @@ internal sealed partial class HistoryView {
         using(var image=Image.FromStream(stream)){
             g.SmoothingMode=SmoothingMode.AntiAlias;
             g.InterpolationMode=InterpolationMode.HighQualityBicubic;
-            var deep=Color.FromArgb(18,32,77);
-            var sky=Color.FromArgb(53,74,172);
+            var deep=Color.FromArgb(11,35,73);
+            var sky=Color.FromArgb(49,92,165);
             using(var grad=new LinearGradientBrush(area,deep,sky,0f))g.FillRectangle(grad,area);
             // Reuse the embedded portrait at its native aspect ratio.
             var box=Ui.Rect(417,-408,583,875);
@@ -22,7 +22,7 @@ internal sealed partial class HistoryView {
             var blend=Ui.Rect(414,0,251,136);
             using(var fade=new LinearGradientBrush(blend,Color.FromArgb(36,54,126),Color.FromArgb(0,sky),0f))
             {
-                var start=Color.FromArgb(32,49,117);
+                var start=Color.FromArgb(27,59,111);
                 fade.InterpolationColors=new ColorBlend{
                     Colors=new[]{start,start,Color.FromArgb(0,start)},Positions=new[]{0f,.06f,1f}};
                 fade.WrapMode=WrapMode.TileFlipX;g.FillRectangle(fade,blend);
@@ -95,7 +95,7 @@ internal sealed partial class HistoryView {
             for(int i=0;i<3;i++){
                 if(i!=0)using(var line=new Pen(Color.FromArgb(52,Color.White)))
                     g.DrawLine(line,Ui.Px(x),Ui.Px(49),Ui.Px(x),Ui.Px(87));
-                Ui.DrawText(g,values[i],view.value,Ui.Rect(x,39,widths[i],32),Color.White,true);
+                Ui.DrawText(g,values[i],view.value,Ui.Rect(x,39,widths[i],32),i==2?Color.FromArgb(134,251,220):Color.White,true);
                 Ui.DrawText(g,captions[i],view.small,Ui.Rect(x,70,widths[i],23),subtle,true);
                 x+=widths[i];
             }
@@ -104,8 +104,10 @@ internal sealed partial class HistoryView {
     }
     void Metric(Graphics g,int index,string symbol,string caption,string result,Color tint){
         int x=28+253*index;
-        Ui.Box(g,Ui.Rect(x,218,241,68),13,Ui.Surface,Ui.Edge);
-        Ui.Fill(g,Ui.Rect(x+18,232,40,40),13,Color.FromArgb(Ui.Dark?35:21,tint));
+        Ui.Box(g,Ui.Rect(x,220,241,68),14,Color.FromArgb(14,17,38,79),Color.Transparent);
+        Ui.Box(g,Ui.Rect(x,218,241,68),14,Ui.Surface,Ui.Edge);
+        Ui.Fill(g,Ui.Rect(x+215,233,8,8),4,tint);
+        Ui.Fill(g,Ui.Rect(x+16,230,44,44),22,Color.FromArgb(Ui.Dark?35:21,tint));
         Ui.Symbol(g,symbol,Ui.Px(x+27),Ui.Px(241),Ui.Px(22),tint);
         Ui.DrawText(g,caption,small,Ui.Rect(x+71,224,156,24),Ui.Muted);
         Ui.DrawText(g,result,value,Ui.Rect(x+70,245,162,32),Ui.Ink);

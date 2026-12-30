@@ -17,6 +17,19 @@ internal partial class SelfTest {
     }
     static void TransportScenarios(){
         const string ok="HTTP/1.1 200 OK\r\n",chunked="Transfer-Encoding: Chunked\r\n\r\n";
+        foreach(var malformed in new[]{ok+"Bad@name: value\r\n\r\n",ok+chunked+"0\r\nmissing\r\n\r\n",
+            ok+chunked+"0\r\nContent-Length: 1\r\n\r\n",ok+chunked+"0\r\nTransfer-Encoding: gzip\r\n\r\n"})
+            Assert(TransportRejected<InvalidDataException>(()=>PortalReply(malformed)),"invalid header or trailer");
+        var acl=new System.Security.AccessControl.FileSecurity();
+        acl.SetSecurityDescriptorSddlForm("D:P(A;;FA;;;SY)(A;;FA;;;BA)(A;;FR;;;LS)");
+        Assert(Installation.PrivateCredential(acl),"credential ACL: trusted identities");
+        acl.SetSecurityDescriptorSddlForm("D:P(A;;FA;;;SY)(A;;FR;;;BU)");
+        Assert(!Installation.PrivateCredential(acl),"credential ACL: reject general read");
+        var clock=new RetryState{Attempts=2,Last=Noon.AddHours(6).Ticks};
+        Assert(clock.Reanchor(Noon.Ticks)&&clock.Gate(Noon.AddMinutes(9).Ticks)==21&&
+            !clock.Reanchor(Noon.AddMinutes(10).Ticks)&&clock.Gate(Noon.AddMinutes(10).Ticks)==0,"clock rollback");
+        clock.Pause(Noon.AddHours(2).Ticks);
+        Assert(!clock.Reanchor(Noon.Ticks)&&clock.Gate(Noon.Ticks)==23,"clock does not clear manual hold");
         Assert(PortalReply(ok+"Content-Length: 6\r\n\r\n深大")=="深大","portal UTF-8 byte length");
         Assert(PortalReply(ok+chunked+"3;a=b\r\n深\r\n3\r\n大\r\n0\r\nFoo: value\r\n\r\n")=="深大","portal fragmented chunked");
         Assert(PortalReply("HTTP/1.0 200 OK\r\n\r\n\uFEFFcontent")=="content","portal close-delimited BOM");

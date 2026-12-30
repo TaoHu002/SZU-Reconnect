@@ -46,6 +46,12 @@ internal sealed class RetryState {
     internal static bool RequiresAttention(string reason){
         return LoginResult.ProtectedReason(reason)!=null;
     }
+    // A backward wall-clock adjustment must not suppress the worker
+    // indefinitely. Wait a full interval after the adjustment, once.
+    internal bool Reanchor(long now){
+        if(Attempts==0 || Attempts==Manual || now<=0 || Last<=now)return false;
+        Last=now;return true;
+    }
     internal int Gate(long now){
         if(Attempts==Manual)return 23;
         if(Attempts>0 && now-Last<TimeSpan.FromMinutes(Interval(Attempts)).Ticks)return 21;

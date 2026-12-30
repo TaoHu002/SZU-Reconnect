@@ -246,6 +246,17 @@ internal sealed class PortalTransport {
             body.Write(buffer,0,read);count-=read;
         }
     }
+    static int HeaderEnd(string line){
+        int end=line.IndexOf(':');
+        if(end<1)throw new InvalidDataException();
+        for(int i=0;i<end;i++){
+            char c=line[i];
+            if((c>='a'&&c<='z')||(c>='A'&&c<='Z')||(c>='0'&&c<='9')||
+                "!#$%&'*+-.^_|~".IndexOf(c)>=0 || c==96)continue;
+            throw new InvalidDataException();
+        }
+        return end;
+    }
     internal static string ReadResponse(Stream input){
         int remaining=32768,code;
         string status=Line(input,ref remaining);
@@ -258,8 +269,7 @@ internal sealed class PortalTransport {
         bool chunked=false;
         string line;
         while((line=Line(input,ref remaining)).Length>0){
-            int sep=line.IndexOf(':');
-            if(sep<1 || line.Substring(0,sep).Any(char.IsWhiteSpace))throw new InvalidDataException();
+            int sep=HeaderEnd(line);
             string key=line.Substring(0,sep).ToLowerInvariant(),value=line.Substring(sep+1).Trim();
             if(key=="content-length"){
                 if(length!=-1||chunked||!int.TryParse(value,NumberStyles.None,CultureInfo.InvariantCulture,out length))
@@ -282,7 +292,11 @@ internal sealed class PortalTransport {
                     Copy(input,body,buffer,count);
                     if(Line(input,ref remaining)!="")throw new InvalidDataException();
                 }
-                while(Line(input,ref remaining)!=""){}
+                while((line=Line(input,ref remaining)).Length!=0){
+                    var name=line.Substring(0,HeaderEnd(line)).ToLowerInvariant();
+                    if(name=="content-length"||name=="transfer-encoding"||name=="content-encoding")
+                        throw new InvalidDataException();
+                }
             }else if(length!=-1)Copy(input,body,buffer,length);
             else{
                 int read;
