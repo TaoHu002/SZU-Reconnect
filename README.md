@@ -7,7 +7,7 @@
 | 系统 | 版本 | 文件 | 使用说明 |
 | --- | --- | --- | --- |
 | Windows 10 / 11 x64 | 1.5.1 | [下载 SZUReconnect.exe](https://github.com/TaoHu002/SZU-Reconnect/releases/download/v1.5.1/SZUReconnect.exe) | [安装、升级与卸载](windows/README.md) |
-| macOS 13+ (Apple 芯片 / Intel) | 1.5.0 测试版 | [下载 SZU-Reconnect-macOS-1.5.0.dmg](https://github.com/TaoHu002/SZU-Reconnect/releases/download/v1.5.1/SZU-Reconnect-macOS-1.5.0.dmg) | [安装与配置](macos/README.md) |
+| macOS 13+ (Apple 芯片 / Intel) | 1.5.1 测试版 | [下载 SZU-Reconnect-macOS-1.5.1.dmg](https://github.com/TaoHu002/SZU-Reconnect/releases/download/v1.5.1/SZU-Reconnect-macOS-1.5.1.dmg) | [安装与配置](macos/README.md) |
 
 [全部发布文件和 SHA-256 校验值](https://github.com/TaoHu002/SZU-Reconnect/releases/tag/v1.5.1) · [下载两端离线界面预览](https://github.com/TaoHu002/SZU-Reconnect/releases/download/v1.5.1/SZU-Reconnect-Preview.html)
 
@@ -16,9 +16,9 @@ Windows 程序未做发布者签名。Mac 应用仅做本地签名，未经 Appl
 ## 1.5.1 更新
 
 - **Windows** 取消两次保护性重登之间固定的 24 小时等待。双站持续超时的观察时间从 10 分钟缩短至 3 分钟。每次故障最多主动注销一次，稳定恢复后可处理当天的新故障。
-- **Mac** 继续提供 1.5.0 通用测试版，已安装该版本的用户无需更新。Mac 会分别显示校园认证和两个外网站点的检测结果，不会主动注销校园网。
+- **Mac** 加入可选的保护性重登和后台状态显示。默认关闭。升级时请重新保存配置并授权，以更新后台任务。
 
-[查看本次更新说明](https://github.com/TaoHu002/SZU-Reconnect/releases/tag/v1.5.1) · [对比 1.5.0 与 1.5.1](https://github.com/TaoHu002/SZU-Reconnect/compare/v1.5.0...v1.5.1)
+[查看本次更新说明](https://github.com/TaoHu002/SZU-Reconnect/releases/tag/v1.5.1) · [对比两端 1.5.0 与 1.5.1](https://github.com/TaoHu002/SZU-Reconnect/compare/v1.5.0...macos-v1.5.1)
 
 ## Mac 快速开始
 
@@ -40,7 +40,7 @@ Mac 版已在 GitHub macOS 运行器完成双架构构建、磁盘映像挂载�
 
 ### 认证在线但外网不通时
 
-Windows 的**保护性重登**在全新安装时默认关闭。从 1.5.0 原位升级会保留原有开关。可在 **连接设置 → 当前配置** 中修改。关闭后，校园网明确显示未登录时仍会自动登录。
+两端的**保护性重登**在全新安装时默认关闭。Windows 从 1.5.0 原位升级会保留开关，可在 **连接设置 → 当前配置** 中修改。Mac 在配置页勾选后需保存并授权。[查看 Mac 触发条件](macos/README.md#保护性重登如何判断)。关闭后，校园网明确显示未登录时仍会自动登录。
 
 1. **确认故障**　校园认证在线、两个外网站点连续至少 3 分钟每轮复查均超时，且最近 24 小时内有双站正常记录，后台才会进一步复核。
 2. **尝试恢复**　当前凭据需要有成功登录记录。通过路由、流量、会话和其他站点等检查后，程序尝试注销本机，确认离线后重新登录。

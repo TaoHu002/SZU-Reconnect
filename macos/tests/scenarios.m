@@ -10,13 +10,16 @@
 static int checks[6],reads,results[2],probes,keyReads,submissions;
 static int signalOnLogin,signalOnChallenge,failWrite,moveAfterFirst;
 static NSDictionary *saved;
-static int authSignal,logouts,reroute,trafficBusy,late,switched;
+static int authSignal,logouts,reroute,trafficBusy,late,switched,wrongAccount,noKey;
 static NSString *onlineUser;
 static long long onlineSince,session;
 static time_t clockNow;
 static BOOL enoughTime(void){return !late;}
-static BOOL clearRoute(NSString *ip){return !reroute;}
-static BOOL quietPath(NSString *nic,NSString *ip){return !trafficBusy;}
+static BOOL clearRoute(NSString *ip){assert(EQ(ip,@"192.0.2.1"));return !reroute;}
+static BOOL quietPath(NSString *nic,NSString *ip){
+    assert(EQ(nic,@"en0")&&EQ(ip,@"192.0.2.1"));
+    return !trafficBusy;
+}
 static BOOL validNIC(const char *nic){return !strcmp(nic,"en0");}
 static NSString *loadInterface(void){return @"en0";}
 NSString *address(NSString *nic){
@@ -39,7 +42,8 @@ static NSString *portal(NSString *ip){
 }
 NSDictionary *secrets(void){
     keyReads++;
-    return @{@"user":@"test",@"password":@"demo"};
+    if(noKey)return nil;
+    return @{@"user":(wrongAccount?@"other":@"test"),@"password":@"demo"};
 }
 static NSDictionary *api(NSString *ip,NSString *op,NSArray *params){
     assert(EQ(ip,@"192.0.2.1"));
@@ -73,7 +77,7 @@ static BOOL saveStatus(NSDictionary *d){
 #undef usleep
 
 static void prepare(int first,int second,int third,int huawei,int apple){
-    reroute=trafficBusy=late=switched=0;
+    reroute=trafficBusy=late=switched=wrongAccount=noKey=0;
     reads=probes=keyReads=submissions=0;
     signalOnLogin=signalOnChallenge=failWrite=moveAfterFirst=0;
     checks[0]=first;checks[1]=second;checks[2]=third;
@@ -148,7 +152,7 @@ int main(void){
         }
         NSDictionary *third=saved;
         clockNow+=60;
-        for(int i=0;i<8;i++){
+        for(int i=0;i<10;i++){
             prepare(0,0,0,-2,-2);
             if(i==0)reroute=1;
             if(i==1)trafficBusy=1;
@@ -158,6 +162,8 @@ int main(void){
             if(i==5)failWrite=1;
             if(i==6)signalOnChallenge=44;
             if(i==7)moveAfterFirst=1;
+            if(i==8)wrongAccount=1;
+            if(i==9)noKey=1;
             assert(checkOnce(third)==(i==5?31:i==6?44:i==7?10:40));
             assert(!logouts&&!submissions);
         }
