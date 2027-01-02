@@ -1,4 +1,6 @@
 #pragma once
+#include <errno.h>
+#include "timeline.h"
 // A fixed numeric schema is shared by the daemon, the viewer and the
 // export path. Never serialize user-provided or remote text into a report.
 enum { Stamp, Result, SiteA, SiteB, Events, Locked, Fields, MaxRecords=2880 };
@@ -12,18 +14,26 @@ static inline BOOL validRow(NSArray *row){
         [row[Events] longLongValue]>=0&&[row[Events] longLongValue]<64&&
         [row[Locked] longLongValue]>=0&&[row[Locked] longLongValue]<=48;
 }
+// Missing, temporarily inaccessible and malformed files have different
+// meanings. A single damaged row cannot discard its valid neighbours.
+static inline NSArray *decodeChecks(NSData *bytes){
+    if(!bytes||bytes.length>262144)return nil;
+    id rows=[NSJSONSerialization JSONObjectWithData:bytes options:0 error:NULL];
+    if(![rows isKindOfClass:[NSArray class]]||[rows count]>MaxRecords)return nil;
+    NSMutableArray *ok=[NSMutableArray array];
+    for(id row in rows)if(validRow(row))[ok addObject:row];
+    if([rows count]&&![ok count])return nil;
+    return ok;
+}
 static inline NSArray *readChecks(void){
     struct stat st;
-    if(lstat(JOURNAL,&st)||!S_ISREG(st.st_mode)||st.st_uid||st.st_size>262144)return @[];
-    NSData *bytes=[NSData dataWithContentsOfFile:@JOURNAL];
-    if(!bytes||bytes.length>262144)return @[];
-    id rows=[NSJSONSerialization JSONObjectWithData:bytes options:0 error:NULL];
-    if(![rows isKindOfClass:[NSArray class]]||[rows count]>MaxRecords)return @[];
-    for(id row in rows)if(!validRow(row))return @[];
-    return rows;
+    if(lstat(JOURNAL,&st))return errno==ENOENT?@[]:nil;
+    if(!S_ISREG(st.st_mode)||st.st_uid||st.st_size>262144)return nil;
+    return decodeChecks([NSData dataWithContentsOfFile:@JOURNAL]);
 }
 static inline NSArray *appendCheck(NSArray *rows,NSDictionary *d){
-    if(VAL(d,@"code")==20)return rows;
+    if(!rows||VAL(d,@"code")==20||
+       (integerField(d,@"completed")&&!VAL(d,@"completed")))return rows;
     NSArray *r=@[GET(d,@"time"),GET(d,@"code"),GET(d,@"a"),GET(d,@"b"),
                  NUM(VAL(d,@"events")),GET(d,@"hold")];
     if(!validRow(r))return rows;
@@ -40,12 +50,12 @@ static inline NSArray *appendCheck(NSArray *rows,NSDictionary *d){
 static inline int severity(NSArray *r){
     int c=[r[Result] intValue];
     if([r[Locked] intValue])return 3;
-    if(c==0||c==1)return 1;
+    if(c==0||c==1)return [r[SiteA] intValue]==1&&[r[SiteB] intValue]==1?1:2;
     return c==43||c==9?2:3;
 }
 static inline NSDictionary *summaryFor(NSArray *rows,long long now,long long day){
-    long long seconds=0,lastTime=0;
-    int segments=0,reconnections=0,previous=0,signouts=0;
+    DayStats dayStats={0};
+    int signouts=0;
     NSMutableArray *hours=[NSMutableArray array];
     for(int i=0;i<24;i++)[hours addObject:@0];
     for(NSArray *r in rows){
@@ -54,15 +64,9 @@ static inline NSDictionary *summaryFor(NSArray *rows,long long now,long long day
         long long index=23-(now/3600-t/3600);
         if(index>=0&&index<24&&level>[hours[index] intValue])hours[index]=NUM(level);
         if(t<day)continue;
-        BOOL adjacent=t>lastTime&&t-lastTime<=180;
-        if(level==3){
-            if(previous==3&&adjacent)seconds+=t-lastTime;
-            else segments++;
-        }
-        if([r[Result] intValue]==1)reconnections++;
+        addObservation(&dayStats,t,[r[Result] intValue],[r[SiteA] intValue],[r[SiteB] intValue]);
         if([r[Events] intValue]&2)signouts++;
-        previous=level;lastTime=t;
     }
-    return @{@"duration":NUM(seconds),@"outages":NUM(segments),@"logins":NUM(reconnections),
+    return @{@"duration":NUM(dayStats.seconds),@"outages":NUM(dayStats.segments),@"logins":NUM(dayStats.logins),
         @"signouts":NUM(signouts),@"hours":hours};
 }

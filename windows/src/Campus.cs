@@ -17,9 +17,9 @@ using System.Web.Script.Serialization;
 using System.Threading;
 
 [assembly: AssemblyTitle("SZU Reconnect")]
-[assembly: AssemblyDescription("深圳大学有线校园网自动重连工具（非官方）")]
-[assembly: AssemblyVersion("1.6.0.0")]
-[assembly: AssemblyFileVersion("1.6.0.0")]
+[assembly: AssemblyDescription("深圳大学校园网自动重连工具（非官方）")]
+[assembly: AssemblyVersion("1.7.0.0")]
+[assembly: AssemblyFileVersion("1.7.0.0")]
 
 static partial class Campus {
     internal const string Name = "SZU-Ethernet-Reconnect";
@@ -29,32 +29,39 @@ static partial class Campus {
     internal static readonly string Dir = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles),"SZUReconnect");
 #endif
     internal static readonly string Vault=Path.Combine(Dir,"Private");
-    internal static readonly string Key=Path.Combine(Vault,"campus.dat");
+    internal static string Key {get{return Maintenance.Key(Vault,Maintenance.Active(Vault));}}
     internal static readonly string State=Path.Combine(Dir,"status.txt");
     internal static readonly string Binary=Path.Combine(Dir,"SZUReconnect.exe");
     internal static readonly SecurityIdentifier Account=new SecurityIdentifier("S-1-5-19");
-    internal static readonly string AdapterFile = Path.Combine(Vault, "adapter.txt");
+    internal static string AdapterFile {get{return Maintenance.Adapter(Vault,Maintenance.Active(Vault));}}
     static string selectedId;
+    static NetworkProfile network;
+    static bool shared {get{return network!=null&&network.Shared;}}
+    static string AuthIP {get{return shared?network.Exit:ip;}}
+    internal static bool Bound(Adapter nic){return network!=null&&network.Matches(nic);}
+    static void SelectNetwork(NetworkProfile profile){
+        network=profile;selectedId=profile.Id;transport=new PortalTransport(profile.Shared);
+    }
     static string ip;
     static JavaScriptSerializer json=new JavaScriptSerializer();
     static readonly Encoding utf=Encoding.UTF8;
     internal static string GetIP(){
         var nic = Adapter.Find(selectedId);
-        return nic == null ? null : nic.Address;
+        return Bound(nic)?nic.Address:null;
     }
 
     // Installation and --probe use the same read-only check. No credentials are needed.
-    internal static int CheckAdapter(string id){
+    internal static int CheckAdapter(NetworkProfile profile){
 #if UI_PREVIEW
         throw new InvalidOperationException("UI tests do not contact the campus network.");
 #else
         try {
-            selectedId = id;
-            transport=new PortalTransport();
+            if(profile==null)return 15;
+            SelectNetwork(profile);
             int status = Probe();
-            if(status == 0 || status == 11) Portal();
+            if(!shared && (status==0 || status==11))Portal();
             return status;
-        } catch { return 13; }
+        } catch(NetworkMismatch){return 17;} catch { return 13; }
 #endif
     }
     static PortalTransport transport=new PortalTransport();
@@ -66,7 +73,7 @@ static partial class Campus {
 #endif
     }
     static Dictionary<string,object> Api(string op,params string[] args){
-        var q=new StringBuilder("cgi-bin/"+op+"?callback=check&ip="+Uri.EscapeDataString(ip)+"&_="+DateTimeOffset.UtcNow.ToUnixTimeMilliseconds());
+        var q=new StringBuilder("cgi-bin/"+op+"?callback=check&ip="+Uri.EscapeDataString(AuthIP)+"&_="+DateTimeOffset.UtcNow.ToUnixTimeMilliseconds());
         for(int i=0;i<args.Length;i+=2)q.Append("&"+args[i]+"="+Uri.EscapeDataString(args[i+1]));
         string r=Read(q.ToString()).Trim().TrimEnd(';');
         if(!r.StartsWith("check(")||!r.EndsWith(")"))throw new IOException();
@@ -78,9 +85,12 @@ static partial class Campus {
     static int Probe(){
         onlineUser=null;onlineSince=0;
         ip=GetIP(); if(ip==null)return 10;
+        if(transport.NeedsExitCheck)Portal();
         var result=Api("rad_user_info");
         string err=Field(result,"error");
-        int code=PortalCode(err,Field(result,"online_ip"),ip);
+        if(LoginResult.ProtectedReason(err+" "+Field(result,"error_msg")+" "+Field(result,"ecode")+" "+
+            Field(result,"message")+" "+Field(result,"msg"))==LoginReply.Limited)throw new PortalHttpException(429);
+        int code=PortalCode(err,Field(result,"online_ip"),AuthIP);
         if(code==0){
             onlineUser=Field(result,"user_name");
             long.TryParse(Field(result,"add_time"),out onlineSince);
@@ -104,7 +114,8 @@ static partial class Campus {
         if(id=="")throw new IOException();
         string page=Read("srun_portal_pc?ac_id="+id+"&theme=proyx");
         string acid=Config("acid",page);
-        if(Config("ip",page)!=ip || !Regex.IsMatch(acid,@"^\d{1,6}$") || !page.Contains("深圳大学"))throw new IOException();
+        if(!Regex.IsMatch(acid,@"^\d{1,6}$") || !page.Contains("深圳大学"))throw new IOException();
+        if(!network.Confirm(ip,Config("ip",page)))throw new NetworkMismatch();
         return acid;
     }
     // Standard SZU SRun request format. Only encode this user's own login, never log requests.
@@ -154,10 +165,13 @@ static partial class Campus {
         switch(c){
             case 0:return "认证在线，外网检测通过";
             case 1:return "已重新认证，外网检测通过";
-            case 10:return "等待有线网卡取得地址";
+            case 10:return "等待网卡取得地址";
             case 12:return "认证状态未知，未提交密码";
             case 13:return "暂时无法核实深大认证服务，稍后重试";
             case 14:return "认证页面或服务响应未通过检查，暂不登录";
+            case 15:return "等待读取已绑定的 Wi-Fi，请检查连接和定位权限";
+            case 16:return "当前网络与绑定不符，已停止本轮认证";
+            case 17:return "认证出口不符，请核对连接方式并重新验证";
             case 19:return "等待首次检查";
             case 20:return "正在重新认证";
             case 21:return "重试间隔内仍会检查校园网，期满后复查再登录";
@@ -187,7 +201,7 @@ static partial class Campus {
         return state!=null;
     }
     internal static bool Installed {get{return File.Exists(Binary)&&File.Exists(State);}}
-    internal const string Version="1.6.0";
+    internal const string Version="1.7.0";
     internal static string InstalledVersion(){
         try{return FileVersionInfo.GetVersionInfo(Binary).FileVersion??"";}catch{return "";}
     }
@@ -195,7 +209,11 @@ static partial class Campus {
     [STAThread] static int Main(string[] args){
         ServicePointManager.SecurityProtocol=SecurityProtocolType.Tls12;
         ServicePointManager.DnsRefreshTimeout=0;
-        if(args.Length==1 && args[0]=="--tick")return RunTick();
+        if(args.Length==1 && args[0]=="--tick"){
+            try{using(Maintenance.Worker(Dir))return RunTick();}
+            catch(IOException){return 31;}
+            catch(UnauthorizedAccessException){return 31;}
+        }
         if(args.Length==1 && args[0]=="--upgrade")return Upgrade.Apply();
         if((args.Length==1 && args[0]=="--history") || (args.Length==0 && Installed)){
             Application.EnableVisualStyles();Ui.LoadAppearance();
@@ -205,14 +223,18 @@ static partial class Campus {
             try {
                 var choices = Adapter.Available();
                 if(choices.Length == 0 || choices[0].IsVirtual) return 10;
-                return CheckAdapter(choices[0].Id);
-            } catch { return 13; }
+                return CheckAdapter(NetworkProfile.Select(choices[0],false));
+            } catch(NetworkMismatch){return 17;} catch { return 13; }
         }
         if(args.Length!=0 && !(args.Length==1 && args[0]=="--settings"))return 64;
         Application.EnableVisualStyles();Ui.LoadAppearance();
         if(!IsAdmin()){
             try{Process.Start(new ProcessStartInfo(Application.ExecutablePath,"--settings"){UseShellExecute=true,Verb="runas"});}catch{}
             return 0;
+        }
+        if(!Installation.MatchingVersion()){
+            MessageBox.Show("此设置程序与已安装的后台版本不一致。请打开已安装的程序修改设置，或先在概览中单独升级后台。","版本不一致",MessageBoxButtons.OK,MessageBoxIcon.Warning);
+            return 4;
         }
         Application.Run(new Setup());
         return 0;

@@ -7,6 +7,7 @@ internal partial class SelfTest {
         public readonly RetryState Retry=new RetryState();
         public readonly Health H=new Health{Portal="未登录"};
         internal int Seconds=50,Ready,Status=11,After,SwitchAt,Calls,Probes,Sends,Writes,Reads;
+        public bool Shared{get;set;}
         internal bool NoSite,WriteError,Rejected,SendError,NoInternet,SlowSave;
         internal string LastStep="";
         internal readonly List<int> Reservations=new List<int>();

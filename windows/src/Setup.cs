@@ -13,14 +13,23 @@ internal sealed partial class Setup : Form {
     readonly GuardSwitch guard=new GuardSwitch();
     GuardInfo protection;
     bool hasSaved,editing,guardLoading;
-    bool GuardChanged {get{return Maintain && protection!=null && protection.Available && guard.Checked!=protection.Enabled;}}
+    bool GuardChanged {get{return !Shared && Maintain && protection!=null && protection.Available && guard.Checked!=protection.Enabled;}}
     string originalId;
+    NetworkProfile original,picked;
+    int mode;
+    bool Shared {get{return mode==2;}}
+    readonly Button[] modes=new Button[3];
+    void Choose(int value){
+        if(busy||GuardChanged)return;
+        mode=value;current=null;
+        RefreshProtection(true);RefreshAdapters();Invalidate(true);
+    }
     bool Maintain {get{return hasSaved && !editing;}}
-    bool Switching {get{return Maintain && current!=null && !string.Equals(current.Id,originalId,StringComparison.OrdinalIgnoreCase);}}
+    bool Switching {get{return Maintain && picked!=null && picked!=original;}}
     readonly ToolTip tips = new ToolTip{InitialDelay=350,ReshowDelay=100,AutoPopDelay=10000};
     readonly ContextMenuStrip picker = new ContextMenuStrip{ShowImageMargin=false,ShowCheckMargin=false};
     readonly System.Windows.Forms.Timer timer = new System.Windows.Forms.Timer{Interval=1500};
-    readonly ActionButton select = new ActionButton("adapter","选择有线网卡");
+    readonly ActionButton select = new ActionButton("adapter","选择网络接口");
     readonly ActionButton refresh = new ActionButton("link","刷新","refresh");
     readonly ActionButton save = new ActionButton("primary","保存并启用");
     readonly ActionButton history=new ActionButton("link","连接概览","pulse");
@@ -58,6 +67,12 @@ internal sealed partial class Setup : Form {
         user=new Entry("校园网账号","请输入校园网账号",false,tips);
         pass=new Entry("校园网密码","请输入校园网密码",true,tips);
         again=new Entry("确认密码","请再次输入密码",true,tips);
+        for(int j=0;j<3;++j){
+            int choice=j;
+            modes[j]=new ModeCard(j);
+            modes[j].Click+=delegate{Choose(choice);};
+            Add(modes[j],29,196+81*j,342,70,caption,12+j);
+        }
         Add(existing,439,92,210,33,boldSmall,0);Add(edit,653,92,210,33,boldSmall,1);
         existing.BackColor=edit.BackColor=Ui.Segment;
         existing.Click+=delegate{Mode(false);};edit.Click+=delegate{Mode(true);};
@@ -76,7 +91,7 @@ internal sealed partial class Setup : Form {
         Add(history,648,620,96,32,boldSmall,9);
         Add(remove,752,620,118,32,small,10);
         Add(statusText,432,616,215,42,small,11);
-        select.AccessibleName="选择有线网卡";select.AccessibleRole=AccessibleRole.ButtonDropDown;
+        select.AccessibleName="选择网络接口";select.AccessibleRole=AccessibleRole.ButtonDropDown;
         AcceptButton=save;ActiveControl=select;
         picker.Font=body;
         select.Click+=delegate{picker.Show(select,new Point(0,select.Height+Ui.Px(3)));};
@@ -86,7 +101,7 @@ internal sealed partial class Setup : Form {
         refresh.Click+=delegate{RefreshAdapters();};
         save.Click+=async delegate{await Submit();};
         history.Click+=delegate{
-            if(!busy)using(var view=new HistoryView(current))view.ShowDialog(this);
+            if(!busy)using(var view=new HistoryView(current,picked))view.ShowDialog(this);
         };
         remove.Click+=async delegate{await RemoveTask();};
         foreach(var field in new[]{user,pass,again}){
@@ -102,16 +117,24 @@ internal sealed partial class Setup : Form {
     void Add(Control c,int x,int y,int w,int h,Font f,int tab){
         c.Bounds=Ui.Rect(x,y,w,h);c.Font=f;c.TabIndex=tab;Controls.Add(c);
     }
+    bool indexDamaged;
     void LoadMode(){
-        originalId=null;
-        if(Campus.Installed && File.Exists(Campus.Key) && File.Exists(Campus.AdapterFile)){
+        indexDamaged=false;
+        originalId=null;original=picked=null;
+        if(Campus.Installed){
             try{
-                string id=File.ReadAllText(Campus.AdapterFile).Trim();
-                Guid nic;
-                if(Guid.TryParse(id,out nic))originalId=id;
-            }catch(IOException){}catch(UnauthorizedAccessException){}
+                string id=File.Exists(Campus.Key)?File.ReadAllText(Campus.AdapterFile).Trim():"";
+                original=NetworkProfile.Parse(id);
+                if(original!=null)originalId=original.Id;
+            }catch(IOException){}catch(UnauthorizedAccessException){}catch(InvalidDataException){indexDamaged=true;}
         }
         hasSaved=originalId!=null;
+        mode=hasSaved?(original.Shared?2:original.Wifi?1:0):0;
+        if(!hasSaved){
+            var items=Adapter.Available();
+            if(Array.Exists(items,a=>!a.IsVirtual&&a.Wireless)&&!Array.Exists(items,a=>!a.IsVirtual&&!a.Wireless))mode=1;
+        }
+        foreach(var option in modes)option.Invalidate();
         editing=false;
         RefreshProtection(true);
         SetLayout();
@@ -122,7 +145,7 @@ internal sealed partial class Setup : Form {
         if(!reset && protection!=null && protection.Summary==next.Summary)return;
         protection=next;
         guardLoading=true;
-        if(reset || (Maintain && (!pending || !next.Available)))guard.Checked=next.Enabled;
+        if(reset || (Maintain && (!pending || !next.Available)))guard.Checked=!Shared&&next.Enabled;
         guardLoading=false;
         guard.AccessibleDescription=hasSaved?next.Summary:"可选。自动注销可能中断远程连接。";
         SaveCaption();
@@ -157,39 +180,53 @@ internal sealed partial class Setup : Form {
         SaveCaption();Invalidate();
     }
     void SaveCaption(){
-        guard.Enabled=!busy && !Switching && (!Maintain || (protection!=null && protection.Available));
-        save.Enabled=!busy && (GuardChanged || current!=null);
+        foreach(var option in modes)option.Enabled=!busy&&!GuardChanged;
+        guard.Enabled=!Shared && !busy && !Switching && (!Maintain || (protection!=null && protection.Available));
+        save.Enabled=!busy && (GuardChanged || picked!=null);
         select.Enabled=!busy && !GuardChanged && (current!=null || picker.Items.Count>0);
         refresh.Enabled=edit.Enabled=!busy && !GuardChanged;
-        save.Text=busy?"正在处理…":GuardChanged?"保存重登设置":Maintain?(Switching?"保存并切换网卡":"立即检测所选网卡"):
+        save.Text=busy?"正在处理…":GuardChanged?"保存重登设置":Maintain?(Switching?"保存并切换网络":"立即检测当前网络"):
             Campus.Installed?"保存新配置":"保存并启用";
     }
     void Message(string text=null,bool error=false){
+        if(indexDamaged&&!busy){
+            text="配置索引损坏，无法确认生效的账号。请在能现场恢复网络时卸载后重新配置。";error=true;
+        }
         if(text==null && GuardChanged)text="保存后仅变更保护性重登，不修改账号、网卡和重试记录。";
         if(text==null && current!=null && current.IsVirtual){text="当前为虚拟网卡，请确认它可直连校园网。";error=true;}
-        if(text==null && current==null && IsHandleCreated){text="等待有线网卡就绪，请检查网线并刷新。";error=true;}
-        note=text??(Maintain?(Switching?"只更换网卡，保留原账号、密码和重试次数。":"本次只读检测不会提交密码或改动后台。"):
+        if(text==null && current==null && IsHandleCreated){text="等待网络接口就绪，请检查网线并刷新。";error=true;}
+        if(text==null&&Shared)text="仅限获准网络。请只在一台常开电脑上启用。";
+        if(text==null&&mode==1)text="仅匹配本次 Wi-Fi。请在 Windows 中开启自动连接。";
+        note=text??(Maintain?(Switching?"只切换网络，保留原账号、密码和重试次数。":"本次只读检测不会提交密码或改动后台。"):
             hasSaved?"新配置保存成功后才会替换原有账号和密码。":"保存后开机自动运行，关闭窗口不影响后台。");
         noteColor=error?Ui.Danger:text==null?Ui.HintInk:Ui.Blue;
         statusText.AccessibleDescription=note;
         Invalidate(Ui.Rect(430,495,442,48));
     }
     void Pick(Adapter item){
-        current=item;select.Text=item!=null?item.Label:"未检测到有线网卡";
+        current=item;
+        select.Glyph=item!=null&&item.Wireless?"wifi":Shared?"route":"ethernet";
+        picked=NetworkProfile.Select(item,Shared);
+        select.Text=item!=null?item.Label:"没有可用的网络接口";
+        if(picked!=null&&picked.Wifi)select.Text=WifiIdentity.Label(picked.Ssid)+"   ·   "+select.Text;
         select.Enabled=!busy && (item!=null||picker.Items.Count>0);save.Enabled=!busy && item!=null;
         select.AccessibleDescription=select.Text;
         SaveCaption();tips.SetToolTip(select,select.Text);
-        if(item==null)Message("请接好校园网网线，获取 IPv4 地址后点击刷新。",true);
+        if(item==null)Message(mode==1?"请先连接要绑定的 Wi-Fi，再点击刷新。":"请先连接校园网，取得 IPv4 地址后刷新。",true);
+        else if(picked==null)Message(item.Wireless&&WifiIdentity.Current(item.Id)==null?"无法识别 Wi-Fi，请检查系统定位权限。":"请选择仅有一个 IPv4 网关的实体网卡。",true);
         else Message();
     }
     void RefreshAdapters(){
         try{
             string chosen=current==null?null:current.Id;
-            if(chosen==null)chosen=originalId;
+            bool sameMode=original!=null && Shared==original.Shared && (Shared||original.Wifi==(mode==1));
+            if(chosen==null&&sameMode)chosen=originalId;
             var list=Adapter.Available();
             while(picker.Items.Count>0)picker.Items[0].Dispose();
             Adapter best=null;
             foreach(var adapter in list){
+                if(!Shared&&adapter.Wireless!=(mode==1))continue;
+                if(Shared&&adapter.IsVirtual)continue;
                 if((chosen==null && best==null && !adapter.IsVirtual) || string.Equals(adapter.Id,chosen,StringComparison.OrdinalIgnoreCase))best=adapter;
                 var item=new ToolStripMenuItem(adapter.Label.Replace("&","&&"));
                 item.AutoSize=false;item.Size=new Size(Math.Max(select.Width,Math.Min(Ui.Px(620),
@@ -198,11 +235,16 @@ internal sealed partial class Setup : Form {
                 item.Click+=delegate{Pick(adapter);if(Maintain)select.Focus();else user.Input.Focus();};
                 picker.Items.Add(item);
             }
+            bool saved=sameMode&&best!=null&&best.Id==originalId;
+            if(saved&&!original.Matches(best))best=null;
             Pick(best);
-            if(best==null && list.Length>0){
-                select.Text="请手动选择有线网卡";select.AccessibleDescription=select.Text;
+            if(saved&&best!=null&&picked!=null&&original.Matches(best)){
+                picked=original;SaveCaption();Message();
+            }
+            if(best==null && picker.Items.Count>0){
+                select.Text="请手动选择网络接口";select.AccessibleDescription=select.Text;
                 SaveCaption();tips.SetToolTip(select,select.Text);
-                Message(chosen!=null?"原网卡不可用，未切换网卡。请检查网线。":"仅发现虚拟网卡，请确认后再选择。",true);
+                Message(chosen!=null?"原网络不匹配。如需重新绑定，请手动选择。":"仅发现虚拟网卡，请确认后再选择。",true);
             }
         }catch(Exception e){Pick(null);Error(e);}
     }
@@ -266,14 +308,14 @@ internal sealed partial class Setup : Form {
         field.Invalid=true;field.Invalidate();field.Input.Focus();Message(message,true);
     }
     async Task UseExisting(){
-        string id=current.Id,address=current.Address,original=originalId;
+        string address=current.Address;var target=picked;
         bool change=Switching;
         try{
             Busy(true);
             if(!change){
                 Message("正在检查所选网卡、外网和 UU 服务…");
                 var h=new Health();var watch=Stopwatch.StartNew();
-                int code=await Task.Run(()=>Campus.Diagnose(id,h));
+                int code=await Task.Run(()=>Campus.Diagnose(target,h));
                 if(closing)return;
                 var result=Reading.Local(h,code,watch.ElapsedMilliseconds);
                 using(var dialog=new DiagnosticDialog(result,true))dialog.ShowDialog(this);
@@ -281,15 +323,17 @@ internal sealed partial class Setup : Form {
                 return;
             }
             Message("正在验证新网卡能否访问深大认证服务…");
-            int check=await Task.Run(()=>Campus.CheckAdapter(id));
+            int check=await Task.Run(()=>Campus.CheckAdapter(target));
             if(closing)return;
             if((check!=0 && check!=11) || address!=Campus.GetIP()){
-                Message("新网卡未通过检查，原配置保持不变。请刷新网卡。",true);return;
+                Message(check==17?"出口不匹配，请核对连接方式。原配置已保留。":"未通过网络核验，原配置已保留。",true);return;
             }
-            await Task.Run(()=>Installation.ChangeAdapter(original,id,address));
+            // Reading the dispatch state and activation file occurs under the
+            // maintenance gate. Do not allow an older dialog to overwrite it.
+            await Task.Run(()=>Installation.ChangeAdapter(original.Encoded,target.Encoded,address));
             if(closing)return;
             LoadMode();RefreshAdapters();
-            Message("网卡已切换，原账号和密码已保留。");
+            Message("网络已切换，原账号和密码已保留。");
         }catch(InvalidDataException){if(!closing)Message("重试记录无效，请先手动登录后再试。",true);}
         catch(InvalidOperationException){if(!closing)Message("后台或配置已变化，请重新打开设置核实。",true);}
         catch(Exception ex){if(!closing)Error(ex);}
@@ -316,8 +360,13 @@ internal sealed partial class Setup : Form {
     }
     async Task Submit(){
         if(busy)return;
+        if(indexDamaged){Message();return;}
+        if(!Installation.MatchingVersion()){
+            Message("后台版本已变化，请关闭此窗口并打开已安装的设置程序。",true);return;
+        }
         if(GuardChanged){await ApplyGuard();return;}
-        if(current==null)return;
+        if(current==null||picked==null)return;
+        if(!picked.Matches(current)){Message("当前网络已变化，请刷新后重新选择。",true);return;}
         if(Maintain){await UseExisting();return;}
         if(user.Input.Text.Length>128){Invalid(user,"账号过长，请检查输入内容。");return;}
         if(pass.Input.Text.Length>128){Invalid(pass,"密码过长，请检查输入内容。");return;}
@@ -327,21 +376,21 @@ internal sealed partial class Setup : Form {
         if(pass.Input.Text!=again.Input.Text){Invalid(again,"两次输入的密码不一致，请重新确认。");return;}
         bool enabled=guard.Checked;
         if(enabled && !protection.Enabled && !ConfirmGuard())return;
-        string id=current.Id,expectedAddress=current.Address;
+        var target=picked;string expectedAddress=current.Address;
         try{
             Busy(true);Message("正在核对所选网卡与深大认证服务…");
-            int check=await Task.Run(()=>Campus.CheckAdapter(id));
+            int check=await Task.Run(()=>Campus.CheckAdapter(target));
             if(closing)return;
             if(check!=0 && check!=11){
-                Message("无法访问深大认证页，请检查网线和所选网卡。代码 "+check,true);return;
+                Message(check==17?"出口不匹配，请核对连接模式和网络。":"无法核实深大认证页，请核对网络。代码 "+check,true);return;
             }
             if(expectedAddress!=Campus.GetIP()){
                 Message("网卡地址已变化，请刷新网卡后重试。",true);return;
             }
             string login=user.Input.Text.Trim(),pw=pass.Input.Text;
-            await Task.Run(()=>Installation.Install(login,pw,id,expectedAddress,enabled));
+            await Task.Run(()=>Installation.Install(login,pw,target.Encoded,expectedAddress,enabled));
             if(closing)return;
-            ClearInputs();LoadMode();
+            ClearInputs();LoadMode();RefreshAdapters();
             Message(check==0&&!protection.Verified?"已启用。当前在线，密码需等下次认证时验证。":"已启用，请稍后在连接概览中查看结果。");UpdateStatus();
         }catch(Exception e){if(!closing)Error(e);}
         finally{if(!closing){Busy(false);UpdateStatus();}}

@@ -23,7 +23,7 @@ internal sealed class RetryState {
     }
     internal void Pause(long now){Attempts=Manual;Last=now;}
     internal static bool Known(int code){
-        return code==0 || code==1 || (code>=10 && code<=14) ||
+        return code==0 || code==1 || (code>=10 && code<=17) ||
             (code>=19 && code<=26) || (code>=40 && code<=49);
     }
     internal bool Load(string line){

@@ -13,6 +13,8 @@ internal sealed class Adapter
     public string Id { get; private set; }
     public string Address { get; private set; }
     public string Label { get; private set; }
+    public bool Wireless {get;private set;}
+    public string Gateway {get;private set;}
     public bool HasGateway { get; private set; }
     public bool IsVirtual { get; private set; }
 
@@ -48,9 +50,11 @@ internal sealed class Adapter
     {
 #if UI_PREVIEW
         return new[]{new Adapter {Address="192.0.2.1",Id="00000000-0000-0000-0000-000000000010",
-            Index=10,HasGateway=true,Label="以太网  ·  192.0.2.1  ·  Gigabit Ethernet"},
+            Index=10,Gateway="192.0.2.254",HasGateway=true,Label="以太网  ·  192.0.2.1  ·  Gigabit Ethernet"},
             new Adapter {Address="192.0.2.2",Id="00000000-0000-0000-0000-000000000011",
-            Index=11,HasGateway=true,Label="以太网 2  ·  192.0.2.2  ·  USB Ethernet"}};
+            Index=11,HasGateway=true,Label="以太网 2  ·  192.0.2.2  ·  USB Ethernet"},
+            new Adapter{Address="192.0.2.3",Id="00000000-0000-0000-0000-000000000012",Wireless=true,
+            Gateway="192.0.2.254",Index=12,HasGateway=true,Label="Wi-Fi  ·  192.0.2.3  ·  Wi-Fi 6"}};
 #else
         var result = new List<Adapter>();
         foreach (var nic in NetworkInterface.GetAllNetworkInterfaces())
@@ -58,6 +62,7 @@ internal sealed class Adapter
             if (nic.OperationalStatus != OperationalStatus.Up) continue;
             switch (nic.NetworkInterfaceType)
             {
+                case NetworkInterfaceType.Wireless80211:
                 case NetworkInterfaceType.Ethernet:
                 case NetworkInterfaceType.GigabitEthernet:
                 case NetworkInterfaceType.FastEthernetFx:
@@ -81,6 +86,8 @@ internal sealed class Adapter
                 if (ipv4 == null) continue;
                 result.Add(new Adapter {
                     Id = nic.Id,
+                    Wireless = nic.NetworkInterfaceType == NetworkInterfaceType.Wireless80211,
+                    Gateway = gateways.Length==1?gateways[0].ToString():null,
                     Index = ipv4.Index,
                     Address = address.ToString(),
                     HasGateway = gateways.Length != 0,
@@ -92,7 +99,7 @@ internal sealed class Adapter
             catch (NotSupportedException) { /* interface no longer supports IPv4 */ }
         }
         return result.OrderBy(a => a.IsVirtual).ThenByDescending(a => a.HasGateway)
-            .ThenBy(a => a.Label, StringComparer.OrdinalIgnoreCase).ToArray();
+            .ThenBy(a => a.Wireless).ThenBy(a => a.Label, StringComparer.OrdinalIgnoreCase).ToArray();
 #endif
     }
 

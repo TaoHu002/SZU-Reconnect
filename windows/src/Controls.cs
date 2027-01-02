@@ -81,6 +81,9 @@ internal static partial class Ui
         using(var p=new Pen(color,1.8f)){
             p.LineJoin=LineJoin.Round;p.StartCap=p.EndCap=LineCap.Round;
             switch(key){
+                case "wifi":
+                    g.DrawArc(p,0,4,24,24,222,96);g.DrawArc(p,4,8,16,16,222,96);
+                    g.DrawArc(p,8,12,8,8,222,96);g.DrawEllipse(p,11,17,2,2);break;
                 case "search":
                     g.DrawEllipse(p,3,3,14,14);g.DrawLine(p,15,15,21,21);break;
                 case "close":
@@ -244,7 +247,7 @@ internal sealed class ActionButton : Button
         } else if(Kind=="adapter"){
             var line=Focused?Ui.Blue:hover?Color.FromArgb(142,163,213):Ui.Border;
             Ui.Box(g,ClientRectangle,9,hover?Ui.Tint:Ui.Surface,line,Focused?1.6f:1);
-            Ui.Symbol(g,"ethernet",Ui.Px(13),(Height-Ui.Px(19))/2,Ui.Px(19),Ui.Muted);
+            Ui.Symbol(g,Glyph==""?"ethernet":Glyph,Ui.Px(13),(Height-Ui.Px(19))/2,Ui.Px(19),Ui.Muted);
             Ui.Symbol(g,"down",Width-Ui.Px(32),(Height-Ui.Px(17))/2,Ui.Px(17),Ui.Muted);
             Ui.DrawText(g,Text,Font,new Rectangle(Ui.Px(42),0,Width-Ui.Px(82),Height),Enabled?Ui.Ink:Ui.Hint);
         } else if(Kind=="eye"){

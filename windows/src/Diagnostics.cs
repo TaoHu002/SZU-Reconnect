@@ -49,10 +49,10 @@ internal sealed class Reading {
     static readonly HashSet<string> Software=new HashSet<string>(new[]{
         "未见","发现进程","虚拟网卡开","未知","未测"});
     static readonly HashSet<string> Steps=new HashSet<string>(new[]{
-        "临时等待已结束","重新观察","等待认证间隔","未确认凭据","保护未开启","保护状态异常","处于保护间隔","预检受限","预检未通过",
+        "预检暂不可用","等待保护预检","保护预检未通过","本次预留已撤销","缺少本会话正常记录","会话已变化","等待保护观察","临时等待已结束","重新观察","等待认证间隔","未确认凭据","保护未开启","保护状态异常","处于保护间隔","预检受限","预检未通过",
         StaleSession.Held,StaleSession.Rearmed,"当前账号与配置不符",StaleSession.Sample,StaleSession.Marker,"额外复核未通过","重登条件不足","保护记录写入失败",
         "注销响应未确认","已尝试注销本机","仍在线","停止重登",
-        "常规检查","认证在线但外网未通","复查认证","复查恢复","保持连接","下分钟再查",
+        "有线直连","无线直连","共享路由","等待无线网络自动加入","常规检查","认证在线但外网未通","复查认证","复查恢复","保持连接","下分钟再查",
         "确认掉线","已重新认证","正在重新认证","地址变化","本轮作废","本轮时间不足",
         "过滤异常解析","网卡 DNS 复查","认证默认路由异常","按间隔等待重试","延迟复查","复查未登录","低频重试",
         "账号或密码需核实","需要人工验证","校方限制登录","校方拒绝或响应不兼容","认证服务暂不可用",
@@ -86,7 +86,7 @@ internal sealed class Reading {
     internal Reading(string[] fields){
         Stamp=fields[0];Hour=Stamp.Substring(0,13);Time=DateTime.ParseExact(Stamp,Journal.Stamp,CultureInfo.InvariantCulture);
         Code=int.Parse(fields[1],CultureInfo.InvariantCulture);
-        Pending=Code==19 || Code==20;
+        Pending=Code==19 || Code==20 || Code==Journal.Reservation;
         Portal=Allow(PortalStates,fields[3]);
         A=Allow(Tests,fields[4]);B=Allow(Tests,fields[5]);
         UU=Allow(UuStates,fields[6]);
@@ -145,6 +145,7 @@ internal sealed class Reading {
                 if(Passed!=2)return "网络可用，部分未检测";
                 return Code==1?"校园网已重连":"校园网已连接";
             }
+            if(Action.Contains("预检暂不可用"))return "登录准备未通过，本轮未提交密码。下一分钟复查校园网。";
             if((Code==13||Code==14) && Action.Contains("预检未通过"))return "认证预检未通过";
             if(Code==21 && Action.Contains("按间隔"))return "正在等待自动重试";
             if(Code==22 && Action.Contains("间隔 "))return "本次未连上，稍后重试";
@@ -157,6 +158,8 @@ internal sealed class Reading {
     }
     internal string Guidance {
         get {
+            if(Code>=15&&Code<=17)return Campus.Explain(Code);
+            if(Action.Contains("共享路由")&&Code>=40&&Code<=44)return "请检查路由器上行和校园网出口。共享模式不会注销其他设备的连接。";
             if(Code==10){
                 if(Action.Contains("冲突"))return "网卡检测到重复地址，请核对地址分配或联系网管。";
                 if(Action.Contains("链路未接通"))return "检查网线、转接器和网口指示灯，链路恢复后会继续检查。";
@@ -167,10 +170,11 @@ internal sealed class Reading {
                 if(Portal=="网络资源不足" || A=="网络资源不足" || B=="网络资源不足" || Action.Contains("网络资源不足"))
                     return "本机网络资源暂时不足，请检查连接占用量，后台稍后复查。";
                 if(Portal=="连接被限制" || Action.Contains("连接被限制"))
-                    return "有线连接受限，请核对 VPN 和设备网络策略。后台会继续检查。";
+                    return "网络连接受限，请核对 VPN 和设备网络策略。后台会继续检查。";
                 if((Code==13 || Code==45 || Code==46) && Action.Contains("认证默认路由异常"))
                     return "认证服务的默认路由异常，请检查 VPN 是否允许访问校园网。";
             }
+            if(Action.Contains("预检暂不可用"))return "登录准备未通过，本轮未提交密码。下一分钟复查校园网。";
             if((Code==13||Code==14) && Action.Contains("预检未通过"))
                 return "暂未通过认证预检，本轮未提交密码。后台会在等待期结束后复核。";
             if(Code==21)return "继续检测校园网，到期后再确认是否需要登录。";
@@ -194,7 +198,10 @@ internal sealed class Reading {
             if((Code==46 || Code==13 || Code==45) && Action.Contains("过滤异常解析"))
                 return "校园网域名解析到保留地址，已跳过。请核对 VPN 的 DNS 设置。";
             if(Code==45)return "外网可用。校园网认证查询未得到确认，稍后会再检查。";
+            if(Action.Contains("本次预留已撤销"))return "未发出注销请求，已撤销预留。后台会重新核对网卡、会话与外网状态。";
+            if(Action.Contains("等待保护预检")||Action.Contains("保护预检未通过"))return "暂缓保护预检。明确掉线后的普通登录独立计时。";
             if(Code==40){
+                if(Action.Contains("缺少本会话正常记录"))return "等待当前网卡和校园网会话的两个外网站点均通过。明确掉线时仍会尝试登录。";
                 if(Action.Contains("保护记录写入失败")||Action.Contains("保护状态异常"))
                     return "保护记录不可用，本轮未自动注销。请检查后台文件和权限。";
                 if(Action.Contains("未确认凭据"))return "保存的凭据尚未验证，本轮保留在线会话。";

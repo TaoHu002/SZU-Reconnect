@@ -21,10 +21,10 @@ xcrun clang "${common[@]}" -fobjc-arc -UNDEBUG tests/state.m -framework Foundati
 xcrun clang "${common[@]}" -fobjc-arc -UNDEBUG tests/scenarios.m src/srun.c -framework Foundation -o "$build/scenarios"
 "$build/scenarios"
 xcrun clang "${common[@]}" "${universal[@]}" -fobjc-arc src/main.m src/network.m src/authorize.m \
-    -framework Cocoa -o "$out/MacOS/SZUReconnect"
+    -framework Cocoa -framework CoreWLAN -framework CoreLocation -framework SystemConfiguration -o "$out/MacOS/SZUReconnect"
 xcrun clang "${common[@]}" "${universal[@]}" -fobjc-arc -DDAEMON=1 \
     src/daemon.m src/service.m src/network.m src/srun.c \
-    -framework Foundation -framework Security -framework CoreFoundation -o "$out/Helpers/SZUReconnectService"
+    -framework Foundation -framework Security -framework CoreFoundation -framework CoreWLAN -framework SystemConfiguration -o "$out/Helpers/SZUReconnectService"
 codesign --force --sign - --timestamp=none --identifier io.szunet.reconnect.service "$out/Helpers/SZUReconnectService"
 codesign --force --sign - --timestamp=none "$app"
 codesign --verify --strict --deep --verbose=2 "$app"

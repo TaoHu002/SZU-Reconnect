@@ -47,9 +47,11 @@ static BOOL authorize(NSString *tool,NSString *args){
         NSString *why=@"请确认应用已移到“应用程序”，且你有管理员权限。";
         if(nr==13||nr==16)why=@"系统钥匙串无法访问。请先在现场确认原后台状态，如需重新配置，请保留原版应用并核对钥匙串权限。";
         if(nr==15)why=@"系统未能加载后台任务。请检查“系统设置”中的后台项目权限。";
-        if(nr==11)why=@"请检查所选网卡和登录信息，然后重试。";
+        if(nr==11)why=@"后台无法核实网络或账号信息。请检查所选接口、网关和 Wi-Fi 定位权限。后台读不到无线网络名称时，无法启用无线重连。";
         if(nr==21)why=@"后台正在检查网络，请等本次检查结束后重试。";
         if(nr==25)why=@"无法确认后台任务已停止，未继续更换配置。请检查系统后台项目权限。";
+        if(nr==27)why=@"安装包与后台版本不同。请先到连接概览选择“保留配置更新后台”。";
+        if(nr==28)why=@"新版后台尚未通过首次检查，请稍等一轮。未替换当前配置。";
         if(nr==26)why=@"未能确认旧配置已完整恢复。请先现场核对钥匙串及后台任务，暂勿依赖无人值守。";
         if(nr==20)why=@"安装目录或文件权限异常。请核实系统安装目录及其所有者。";
         if(nr==14||nr==22||nr==23)why=@"后台组件或状态文件写入失败。请检查磁盘空间和安装目录。";
@@ -64,6 +66,8 @@ BOOL admin(BOOL remove,NSData *payload){
     NSString *helper=[[[NSBundle mainBundle] bundlePath] stringByAppendingString:@"/Contents/Helpers/SZUReconnectService"];
     if(remove)return authorize(helper,@"--remove");
     if(!payload||![payload length]||[payload length]>8192)return NO;
+    NSString *mode=textval(decode(payload),@"mode");
+    if(EQ(mode,@"upgrade"))return authorize(helper,@"--upgrade");
     char folder[]="/private/tmp/szu.XXXXXXXX";
     if(!mkdtemp(folder))return NO;
     struct sockaddr_un sa={0};sa.sun_family=AF_UNIX;sa.sun_len=sizeof sa;
@@ -75,7 +79,7 @@ BOOL admin(BOOL remove,NSData *payload){
         __attribute__((objc_precise_lifetime)) NSData *hold=payload;
         Channel ctx={server,[hold bytes],[hold length],stop[0]};
         if(!pthread_create(&thread,NULL,deliver,&ctx)){
-            ok=authorize(helper,F(@"--install %@",quote(S(sa.sun_path))));
+            ok=authorize(helper,F(@"%@ %@",EQ(mode,@"toggle")?@"--toggle":@"--install",quote(S(sa.sun_path))));
             write(stop[1],"x",1);
             pthread_join(thread,NULL);
         }

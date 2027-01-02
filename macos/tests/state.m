@@ -4,6 +4,7 @@
 #import "../src/common.h"
 #include <assert.h>
 #include "../src/journal.h"
+#include "../src/update.h"
 #ifdef NDEBUG
 #error Offline scenario checks must be active
 #endif
@@ -80,9 +81,23 @@ int main(void){
         timeline=appendCheck(timeline,record(1500,40,0,0,0,0,1000,-2,-2));
         timeline=appendCheck(timeline,record(1560,1,0,0,0,0,1560,1,1));
         NSDictionary *summary=summaryFor(timeline,1600,900);
-        assert(VAL(summary,@"duration")==60&&VAL(summary,@"logins")==1&&VAL(summary,@"outages")==2);
+        assert(VAL(summary,@"duration")==120&&VAL(summary,@"logins")==1&&VAL(summary,@"outages")==2);
         assert(!validRow((@[@"raw",@"secret"])));
         assert(!validRow((@[@1000,@40,@1,@1,@0,@"bad"])));
+        assert(!decodeChecks(nil)&&!decodeChecks(DATA(@"["))&&!decodeChecks(DATA(@"[123]")));
+        NSArray *damaged=@[timeline[0],@[],timeline[1]];
+        assert([decodeChecks(JSON(damaged)) count]==2);
+        assert(!appendCheck(nil,good));
+        assert(severity((@[@1060,@1,@1,@-2,@0,@0]))==2);
+        NSMutableDictionary *newer=[withGuard(good,(Protection){0}) mutableCopy];
+        newer[@"version"]=@170;newer[@"completed"]=@0;
+        assert(!completedWorker(newer)&&[appendCheck(@[],newer) count]==0);
+        newer[@"completed"]=@1;
+        assert(completedWorker(newer)&&[appendCheck(@[],newer) count]==1);
+        newer[@"version"]=@160;assert(!completedWorker(newer));
+        NSArray *sparse=@[timeline[1],timeline[4]];
+        assert(VAL(summaryFor(sparse,1600,0),@"duration")==0);
+        assert(VAL(summaryFor((@[timeline[1],@[@1120,@13,@0,@0,@0,@0]]),1200,0),@"duration")==0);
         puts("State, reconfiguration and refusal classification tests passed.");
         return 0;
     }

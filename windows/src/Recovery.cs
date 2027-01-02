@@ -4,6 +4,7 @@ using System;
 // The decision logic can be tested entirely with synthetic responses.
 internal interface IRecoverySteps {
     int Budget {get;}
+    bool Shared {get;}
     long Utc {get;}
     string Address {get;}
     bool Stable();
@@ -18,7 +19,7 @@ internal interface IRecoverySteps {
 
 internal static class Recovery {
     static int AfterProbe(IRecoverySteps session,Health h,int state,bool submitted){
-        if(state==10){h.ResetChecks();return 10;}
+        if(state==10||state==17){h.ResetChecks();return state;}
         if(!session.Stable())return Cycle.Changed(h);
         h.ResetChecks();
         session.External();
@@ -34,13 +35,17 @@ internal static class Recovery {
         session.Save(23);
         return 23;
     }
-    internal static int Defer(IRecoverySteps session,Health h,RetryState retry,int status,bool preflight){
+    internal static int Defer(IRecoverySteps session,Health h,RetryState retry,int status,bool preflight,Func<int> deferGuard=null){
         long start=session.Utc;
         if(retry.Gate(start)!=0)return retry.Gate(start);
-        if(preflight)retry.Attempts=Math.Max(retry.Attempts,GuardState.Current().FailStage);
-        retry.Reserve(start);
-        if(preflight && !GuardState.Backoff(retry.Attempts))h.Note("保护状态异常");
-        h.Note("预检未通过，间隔 "+RetryState.Interval(retry.Attempts)+" 分钟");
+        if(preflight){
+            int minutes=deferGuard==null?GuardState.Backoff():deferGuard();
+            h.Note(minutes>0?"保护预检未通过，间隔 "+minutes+" 分钟":"保护状态异常");
+            return status;
+        }
+        // No credential submission took place. Let the next minute's
+        // confirmed offline check recover without advancing the send timer.
+        h.Note("预检暂不可用，未提交");
         return status;
     }
     internal static int Rejected(IRecoverySteps session,Health h,RetryState retry,LoginReply issue,bool preflight){
@@ -66,6 +71,7 @@ internal static class Recovery {
         if(!session.Stable())return Cycle.Changed(h);
         string zone;
         try{zone=session.CheckSite();}
+        catch(NetworkMismatch){return 17;}
         catch(PortalHttpException http){return Rejected(session,h,retry,LoginResult.Http(http.StatusCode),false);}
         catch(Exception){return Defer(session,h,retry,13,false);}
         if(string.IsNullOrEmpty(zone))return 14;
@@ -88,6 +94,15 @@ internal static class Recovery {
         if(prepared==13 || prepared==14)return Defer(session,h,retry,prepared,false);
         if(prepared!=0)return prepared;
         if(!session.Stable())return Cycle.Changed(h);
+        if(session.Shared){
+            // A different client may have restored the common session while
+            // we were preparing the challenge. No reservation until rechecked.
+            if(session.Budget<9500)return 47;
+            try{check=session.Probe();}
+            catch(PortalHttpException http){return Rejected(session,h,retry,LoginResult.Http(http.StatusCode),false);}
+            if(check!=11)return AfterProbe(session,h,check,false);
+            if(!session.Stable()||!Cycle.Confirmed(check,source,session.Address))return Cycle.Changed(h);
+        }
         if(session.Budget<6000)return 47;
         long previous=retry.Last;
         int stage=retry.Attempts;
@@ -127,7 +142,7 @@ internal static class Recovery {
                 if(LoginResult.Stops(issue))return Pause(session,h,retry);
                 check=13;break;
             }
-            if(check==0 || check==10)return AfterProbe(session,h,check,true);
+            if(check==0 || check==10 || check==17)return AfterProbe(session,h,check,true);
             if(!session.Stable())return Cycle.Changed(h);
         }
         h.Note(check==11?"复查未登录":"提交后未能确认认证结果");

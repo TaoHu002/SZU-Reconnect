@@ -1,7 +1,4 @@
 using System;
-using System.Collections.Generic;
-using System.Globalization;
-using System.IO;
 using System.Linq;
 using System.Net;
 using System.Net.NetworkInformation;
@@ -27,76 +24,17 @@ internal static class StaleSession {
             retry.Clear();
             h.Note("临时等待已结束，重新观察");
         }
-        if(code!=40 || !TimedOut(h) || !h.Action.Contains(Sample))return false;
+        if(code!=40 || !TimedOut(h) || !h.DualTimeout)return false;
         if(gate==0)return true;
         h.Action=h.Action.Replace(Sample,gate==23?"等待人工验证":"等待认证间隔");
         return false;
     }
-    static bool Healthy(string[] r){
-        return (r[1]=="0" || r[1]=="1") && r[3]=="在线" && r[9]=="所选网卡" &&
-               r[4]==Health.Good && r[5]==Health.Good;
+    internal static bool Healthy(int code,Health h){
+        return (code==0 || code==1) && !h.Rechecked && h.Portal=="在线" &&
+            h.Route=="所选网卡" && h.A==Health.Good && h.B==Health.Good;
     }
-    // Current check plus at least three earlier good samples. A sleep,
-    // missing sample, different path, or clock discontinuity breaks the run.
-    internal static bool Stable(IEnumerable<string[]> rows,DateTime now,string previous,long reserved){
-        var last=StateFile.Parse(previous);
-        if(reserved<=0 || last==null || last.Attempts!=0)return false;
-        DateTime newer=now;
-        int count=0;
-        foreach(var r in rows){
-            if(!Healthy(r) || (count==0 && !last.Matches(r)) ||
-               (r[1]=="0" && (r[10].Contains("复查恢复") || r[10].Contains("复查认证"))))return false;
-            var at=DateTime.ParseExact(r[0],Journal.Stamp,CultureInfo.InvariantCulture);
-            double gap=(newer-at).TotalSeconds;
-            if(gap<35 || gap>90 || TimeZoneInfo.Local.IsAmbiguousTime(at) ||
-               TimeZoneInfo.Local.IsInvalidTime(at) || at.ToUniversalTime().Ticks<reserved)return false;
-            if(++count>=3 && (now-at).TotalSeconds>=WindowSeconds)return true;
-            newer=at;
-        }
-        return false;
-    }
-    internal static void CheckRecovery(GuardState guard,Health h,string previous){
-        if(!guard.Available || guard.Reserved==0 || h.Portal!="在线" ||
-           h.A!=Health.Good || h.B!=Health.Good || h.Route!="所选网卡" ||
-           h.Action.Contains("复查恢复") || h.Action.Contains("复查认证"))return;
-        var rows=History();
-        if(rows!=null && Stable(rows,DateTime.Now,previous.Trim(),guard.Reserved)){
-            h.Note(GuardState.Rearm(guard.Reserved)?Rearmed:"保护状态异常");
-        }
-    }
-    internal static bool Eligible(IEnumerable<string[]> rows,DateTime now,string state){
-        int count=0;
-        DateTime newer=now;
-        bool sustained=false;
-        foreach(var r in rows){
-            DateTime at=DateTime.ParseExact(r[0],Journal.Stamp,CultureInfo.InvariantCulture);
-            if(at>newer || TimeZoneInfo.Local.IsAmbiguousTime(at) ||
-               TimeZoneInfo.Local.IsInvalidTime(at))return false;
-            if((now-at).TotalHours>=24)break;
-            if(r[10].Contains(Marker))return false;
-            if(!sustained){
-                if(count==0 && state!=r[0]+"|40|0|0")return false;
-                double gap=(newer-at).TotalSeconds;
-                if(gap<35 || gap>90 || r[1]!="40" || r[3]!="在线" || r[4]!=Health.Timeout ||
-                   r[5]!=Health.Timeout || r[9]!="所选网卡" || !r[10].Contains(Sample))return false;
-                count++;
-                sustained=count>=3 && (now-at).TotalSeconds>=WindowSeconds;
-            }else if(Healthy(r))return true; // older incidents precede this working baseline
-            newer=at;
-        }
-        return false;
-    }
-    static List<string[]> History(){
-        bool failed;
-        if(!File.Exists(Journal.Current) || !File.Exists(Journal.Previous))return null;
-        var rows=Journal.Read(Journal.Current,out failed);
-        if(failed)return null;
-        rows.AddRange(Journal.Read(Journal.Previous,out failed));
-        return failed?null:rows;
-    }
-    internal static bool Ready(string previous){
-        var rows=History();
-        return rows!=null && Eligible(rows,DateTime.Now,previous.Trim());
+    internal static void ReleaseIfUnsent(Health h,long stamp,long before,long after,Func<long,bool> cancel){
+        if(after==before)h.Note(cancel(stamp)?"本次预留已撤销":"保护状态异常");
     }
 
     // These independent TCP checks only veto a reset. DNS, interface and
@@ -142,8 +80,11 @@ static partial class Campus {
         int status;
         try{
             zone=Portal();
-            if(Probe()!=0 || !SameAddress() || onlineUser!=user || onlineSince!=since ||
-               transport.DefaultRouteDiffers || transport.FilteredFakeIp)return 40;
+            if(Probe()!=0 || !SameAddress() || onlineUser!=user || onlineSince!=since){
+                health.Note(GuardState.DiscardEvidence()?"会话已变化":"保护状态异常");
+                return 40;
+            }
+            if(transport.DefaultRouteDiffers || transport.FilteredFakeIp)return 40;
             status=session.Prepare(zone,user);
         }catch(PortalHttpException error){
             return Recovery.Rejected(session,health,retry,LoginResult.Http(error.StatusCode),true);
@@ -157,17 +98,21 @@ static partial class Campus {
         return !SameAddress() || transport.DefaultRouteDiffers || transport.FilteredFakeIp?40:0;
     }
     static void SignOutHere(string user,string zone){
-        Api("srun_portal","action","logout","username",user,"ac_id",zone);
+        if(shared||!SameAddress())throw new NetworkMismatch();
+        var result=Api("srun_portal","action","logout","username",user,"ac_id",zone);
+        if(LoginResult.ProtectedReason(LiveRecovery.Message(result))==LoginReply.Limited)throw new PortalHttpException(429);
     }
-    static int CheckStale(string previous){
+    static int CheckStale(string previous,GuardState guard){
         string user=onlineUser;
         long since=onlineSince;
         string zone;
         try{
-            string reason=GuardState.Current().Block(DateTime.UtcNow.Ticks);
+            long now=DateTime.UtcNow.Ticks;
+            string reason=guard.Block(now);
             if(reason!=""){health.Note(reason);return 40;}
+            if(!guard.HasBaseline){health.Note("缺少本会话正常记录");return 40;}
             if(since<=0 || DateTimeOffset.UtcNow.ToUnixTimeSeconds()-since<StaleSession.WindowSeconds ||
-               Remaining<30500 || !StaleSession.Ready(previous))return 40;
+               Remaining<30500 || !guard.Ready(now)){health.Note("等待保护观察");return 40;}
             if(transport.DefaultRouteDiffers || transport.FilteredFakeIp || !StaleSession.Quiet(selectedId,nicIndex)){
                 health.Note("额外复核未通过");return 40;
             }
@@ -180,20 +125,34 @@ static partial class Campus {
                StateFile.ReadForWorker(State).Trim()!=previous.Trim()){
                 health.Note("重登条件不足");return 40;
             }
-            // Reserve even if the reply is lost or the process is killed.
-            if(!GuardState.Reserve()){health.Note("保护状态异常");return 40;}
-            health.Note(StaleSession.Marker);
-            if(!Journal.TryWrite(health,40,Journal.Now(),clock.ElapsedMilliseconds)){
-                health.Note("保护记录写入失败");return 40;
-            }
         }catch{
             if(retry.Attempts==RetryState.Manual)return 23;
             health.Note("重登条件不足");return 40;
         }
-        if(!SameAddress())return Cycle.Changed(health);
-        if(Remaining<22000)return 47;
-        try{SignOutHere(user,zone);}
-        catch{health.Note("注销响应未确认");}
+        // Reserve before any side effect. Only this process can prove that
+        // it never entered the TLS write. A crash keeps the reservation.
+        long stamp=GuardState.Reserve(guard);
+        if(stamp==0){health.Note("保护状态异常");return 40;}
+        long before=transport.WriteSequence;
+        try{
+            health.Note(StaleSession.Marker);
+            if(!Journal.TryWrite(health,Journal.Reservation,Journal.Now(),clock.ElapsedMilliseconds)){
+                health.Note("保护记录写入失败");return 40;
+            }
+            if(!SameAddress())return Cycle.Changed(health);
+            if(Remaining<22000)return 47;
+            try{SignOutHere(user,zone);}
+            catch(PortalHttpException e){
+                if(e.StatusCode==429)throw;
+                health.Note("注销响应未确认");
+            }
+            catch{
+                if(transport.WriteSequence==before)return 40;
+                health.Note("注销响应未确认");
+            }
+        }finally{
+            StaleSession.ReleaseIfUnsent(health,stamp,before,transport.WriteSequence,GuardState.ReleaseUnsent);
+        }
         health.Note("已尝试注销本机");
         health.ResetChecks();
         Thread.Sleep(1800);

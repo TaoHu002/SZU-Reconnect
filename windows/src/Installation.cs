@@ -17,6 +17,13 @@ internal static class Installation {
     static readonly SecurityIdentifier Users=new SecurityIdentifier("S-1-5-32-545");
     internal static string Source { get {return Application.ExecutablePath;} }
     static bool RunningInstalled { get {return string.Equals(Source,Campus.Binary,StringComparison.OrdinalIgnoreCase);} }
+    internal static bool MatchingVersion(){
+        return Compatible(File.Exists(Campus.Binary),Campus.InstalledVersion());
+    }
+    internal static bool Compatible(bool exists,string version){return !exists || version==Campus.Version+".0";}
+    static void RequireCompatible(){
+        if(!MatchingVersion())throw new InvalidOperationException("后台版本已变化，请重新打开设置");
+    }
 
     // Never follow a substituted directory or file from an elevated installer.
     internal static bool Present(string path,bool directory=false){
@@ -44,8 +51,10 @@ internal static class Installation {
     }
     internal static IDisposable Acquire(){
         if(!Campus.IsAdmin() || !Present(Campus.Dir,true))throw new UnauthorizedAccessException();
-        // CreateNew, never open/truncate an existing file as administrator.
-        return new FileStream(Path.Combine(Campus.Dir,".setup.lock"),FileMode.CreateNew,FileAccess.ReadWrite,
+        // No writes. A stale file after power loss is harmless, unlike a stale CreateNew sentinel.
+        string path=Path.Combine(Campus.Dir,".setup.lock");
+        Present(path);
+        return new FileStream(path,FileMode.OpenOrCreate,FileAccess.ReadWrite,
             FileShare.None,4096,FileOptions.DeleteOnClose);
     }
     internal static void CheckFiles(bool requireExisting){
@@ -82,17 +91,24 @@ internal static class Installation {
         if((bool)settings.RunOnlyIfNetworkAvailable || (int)settings.MultipleInstances!=2 ||
             !(bool)settings.StartWhenAvailable || !(bool)settings.AllowDemandStart ||
             (bool)settings.DisallowStartIfOnBatteries || (bool)settings.StopIfGoingOnBatteries ||
-            (bool)settings.RunOnlyIfIdle)return false;
+            (bool)settings.RunOnlyIfIdle || !OneMinute((string)settings.ExecutionTimeLimit))return false;
         dynamic triggers=task.Definition.Triggers;
         if((int)triggers.Count!=2)return false;
         bool boot=false,clock=false;
         for(int i=1;i<=2;i++){
             dynamic trigger=triggers.Item(i);
-            if(!(bool)trigger.Enabled)return false;
+            if(!(bool)trigger.Enabled || !string.IsNullOrEmpty((string)trigger.EndBoundary))return false;
             if((int)trigger.Type==8)boot=(string)trigger.Delay=="PT25S";
-            if((int)trigger.Type==1)clock=(string)trigger.Repetition.Interval=="PT1M";
+            if((int)trigger.Type==1)clock=OneMinute((string)trigger.Repetition.Interval) &&
+                string.IsNullOrEmpty((string)trigger.Repetition.Duration);
         }
         return boot && clock;
+    }
+    static bool OneMinute(string duration){
+        if(string.IsNullOrEmpty(duration))return false;
+        try{return System.Xml.XmlConvert.ToTimeSpan(duration)==TimeSpan.FromMinutes(1);}
+        catch(FormatException){return false;}
+        catch(OverflowException){return false;}
     }
     internal static void WaitIdle(dynamic task){
         for(int i=0;i<250;i++){
@@ -105,7 +121,7 @@ internal static class Installation {
     static dynamic Register(dynamic svc,dynamic folder){
         string account=Campus.Account.Translate(typeof(NTAccount)).Value;
         dynamic def=svc.NewTask(0);
-        def.RegistrationInfo.Description="每分钟检查深大有线网认证和外网，确认掉线后使用本机受保护的凭据登录。";
+        def.RegistrationInfo.Description="每分钟检查深大校园网认证和外网，确认掉线后使用本机受保护的凭据登录。";
         def.Principal.UserId=account;def.Principal.LogonType=5;def.Principal.RunLevel=0;
         dynamic settings=def.Settings;
         settings.Enabled=true;settings.RunOnlyIfIdle=false;settings.StartWhenAvailable=true;settings.MultipleInstances=2;
@@ -127,12 +143,23 @@ internal static class Installation {
     internal sealed class Changes:IDisposable {
         readonly Stack<Action> undo=new Stack<Action>();
         readonly List<string> discard=new List<string>();
-        bool committed;
+        bool committed,keep;
+        // Inactive private slot files are never read until the single-byte
+        // selector is published. Do not leave a random credential temp file
+        // behind if power is lost in the middle of the write.
+        internal void Inactive(string path,byte[] data){
+            using(var output=File.Open(path,FileMode.CreateNew,FileAccess.Write,FileShare.None)){
+                undo.Push(()=>File.Delete(path));
+                output.Write(data,0,data.Length);
+                output.Flush(true);
+            }
+        }
         internal void Replace(string path,Action<string> stage){
             string temp=Path.Combine(Path.GetDirectoryName(path),".szu-"+Guid.NewGuid().ToString("N"));
             string old=temp+".old";
             discard.Add(temp);
             stage(temp);
+            using(var written=File.Open(temp,FileMode.Open,FileAccess.Write,FileShare.None))written.Flush(true);
             if(Present(path)){
                 File.Replace(temp,path,old);
                 undo.Push(()=>File.Replace(old,path,null));
@@ -143,7 +170,9 @@ internal static class Installation {
             }
         }
         internal void Commit(){committed=true;}
+        internal void KeepBackups(){keep=true;}
         public void Dispose(){
+            if(keep)return;
             bool error=false;
             while(!committed && undo.Count!=0){
                 try{undo.Pop()();}catch{error=true;}
@@ -165,49 +194,54 @@ internal static class Installation {
     }
     internal static void ChangeAdapter(string previousId,string id,string expectedAddress){
         using(Acquire()){
+            RequireCompatible();
             CheckFiles(true);
             dynamic task=Existing(Scheduler().GetFolder("\\"));
             if(task==null || !(bool)task.Enabled || !Scheduled(task))
                 throw new InvalidOperationException("任务未启用或已更改");
-            try{
-                task.Enabled=false;
-                WaitIdle(task);
-                if(!string.Equals(previousId,File.ReadAllText(Campus.AdapterFile).Trim(),StringComparison.OrdinalIgnoreCase))
+            using(Maintenance.Exclusive(Campus.Dir)){
+                if(!string.Equals(previousId,File.ReadAllText(Campus.AdapterFile).Trim(),StringComparison.Ordinal))
                     throw new InvalidOperationException("网卡设置已更改");
-                var adapter=Adapter.Find(id);
-                if(adapter==null || adapter.Address!=expectedAddress)throw new IOException("所选网卡地址变化");
+                var profile=NetworkProfile.Parse(id);
+                var adapter=profile==null?null:Adapter.Find(profile.Id);
+                if(adapter==null || !profile.Matches(adapter) || adapter.Address!=expectedAddress)throw new IOException("所选网卡地址变化");
                 string next=NextAdapterState(StateFile.ReadForWorker(Campus.State));
                 using(var changes=new Changes()){
                     var guard=GuardState.Current();
-                    guard.Proof=0;
+                    if(profile.Shared)guard.Enabled=false;
+                    guard.Proof=0;guard.ResetEvidence();
                     GuardState.Stage(changes,guard);
                     changes.Replace(Campus.AdapterFile,t=>File.WriteAllText(t,id));
                     changes.Replace(Campus.State,t=>File.WriteAllText(t,next));
-                    try{task.Enabled=true;task.Run(null);}
-                    catch{if((bool)task.Enabled)task.Enabled=false;throw;}
                     changes.Commit();
                 }
-            }finally{
-                if(!(bool)task.Enabled)task.Enabled=true;
             }
+            RequestTick(task);
         }
     }
     internal static void SetGuard(bool enabled){
         using(Acquire()){
+            RequireCompatible();
             CheckFiles(true);
             dynamic task=Existing(Scheduler().GetFolder("\\"));
             if(task==null || !(bool)task.Enabled || !Scheduled(task))throw new InvalidOperationException("请先检查后台任务");
-            try{
-                task.Enabled=false;
-                WaitIdle(task);
+            using(Maintenance.Exclusive(Campus.Dir)){
                 using(var changes=new Changes()){
                     var guard=GuardState.Current();
-                    guard.Enabled=enabled;
+                    var profile=NetworkProfile.Parse(File.ReadAllText(Campus.AdapterFile).Trim());
+                    if(enabled&&(profile==null||profile.Shared))throw new InvalidOperationException();
+                    if(guard.Available && guard.Enabled==enabled)return;
+                    guard.Enabled=enabled;guard.ResetEvidence();
                     GuardState.Stage(changes,guard);
                     changes.Commit();
                 }
-            }finally{if(!(bool)task.Enabled)task.Enabled=true;}
+            }
         }
+    }
+    static void RequestTick(dynamic task){
+        // A committed configuration remains valid if the on-demand run is
+        // unavailable. The enabled minute trigger is the fallback.
+        try{task.Run(null);}catch(COMException){}
     }
     internal static bool PrivateCredential(FileSecurity acl){
         // Machine-scope DPAPI relies on file permissions for isolation.
@@ -239,6 +273,7 @@ internal static class Installation {
         byte[] existing;
         try{existing=LoadCredential();}
         catch(CryptographicException){return false;}
+        catch(InvalidDataException){return false;} // Do not read an oversized or improperly shared old file.
         try{
             byte[] plain=ProtectedData.Unprotect(candidate,null,DataProtectionScope.LocalMachine);
             try{return plain.SequenceEqual(existing);}
@@ -252,6 +287,7 @@ internal static class Installation {
     }
     internal static void Install(string name,string pwd,string nicId,string expectedAddress,bool enableGuard=false){
         if(!Campus.IsAdmin())throw new UnauthorizedAccessException();
+        RequireCompatible();
         if(string.IsNullOrWhiteSpace(name)||string.IsNullOrEmpty(pwd) || name.Contains("\0") || pwd.Contains("\0"))
             throw new ArgumentException();
         if(Encoding.UTF8.GetByteCount(name)>512 || Encoding.UTF8.GetByteCount(pwd)>512)
@@ -261,49 +297,43 @@ internal static class Installation {
         finally{Array.Clear(raw,0,raw.Length);}
         DirectoryFor(Campus.Dir,false);
         using(Acquire()){
+            RequireCompatible();
             dynamic service=Scheduler(),folder=service.GetFolder("\\");
             dynamic task=Existing(folder);
-            if(task!=null && !Scheduled(task))throw new InvalidOperationException("任务触发器已更改");
+            if(task!=null && (!(bool)task.Enabled || !Scheduled(task)))
+                throw new InvalidOperationException("后台任务已停用或已更改");
             CheckFiles(false);
             DirectoryFor(Campus.Vault,true);
-            bool previous=task!=null,enabled=previous && (bool)task.Enabled;
-            bool registered=false;
-            try{
-                if(enabled)task.Enabled=false;
-                if(previous)WaitIdle(task);
-                var current=Adapter.Find(nicId);
-                if(current==null || current.Address!=expectedAddress)throw new IOException("所选网卡已断开或地址已变化");
+            bool previous=task!=null;
+            using(Maintenance.Exclusive(Campus.Dir)){
+                var profile=NetworkProfile.Parse(nicId);
+                var current=profile==null?null:Adapter.Find(profile.Id);
+                if(current==null || !profile.Matches(current) || current.Address!=expectedAddress)throw new IOException("所选网卡已断开或地址已变化");
                 bool same=SameConfiguration(encrypted);
                 string next=ConfigState(same,same && Present(Campus.State)?StateFile.ReadForWorker(Campus.State):"");
                 var guard=Present(GuardState.FileName)?GuardState.Current():GuardState.Legacy(previous);
                 if(!guard.Available)guard=new GuardState{Available=true,Reserved=DateTime.UtcNow.Ticks};
                 if(!same || !Present(Campus.AdapterFile) ||
-                   !string.Equals(File.ReadAllText(Campus.AdapterFile).Trim(),nicId,StringComparison.OrdinalIgnoreCase))guard.Proof=0;
-                guard.Enabled=enableGuard;
+                   !string.Equals(File.ReadAllText(Campus.AdapterFile).Trim(),nicId,StringComparison.Ordinal))guard.Proof=0;
+                guard.Enabled=enableGuard&&!profile.Shared;guard.ResetEvidence();
                 Journal.Prepare();
+                bool oldSlot=Maintenance.Active(Campus.Vault);
                 using(var changes=new Changes()){
-                    if(!RunningInstalled)changes.Replace(Campus.Binary,t=>File.Copy(Source,t,false));
-                    changes.Replace(Campus.AdapterFile,t=>File.WriteAllText(t,nicId));
-                    changes.Replace(Campus.Key,t=>File.WriteAllBytes(t,encrypted));
+                    // Settings may provision a missing worker, never replace an existing one.
+                    if(!Present(Campus.Binary))changes.Replace(Campus.Binary,t=>File.Copy(Source,t,false));
+                    // Invalidate old evidence before the credential/adapter pair becomes visible.
                     GuardState.Stage(changes,guard);
+                    Maintenance.StagePair(changes,Campus.Vault,nicId,encrypted);
                     changes.Replace(Campus.State,t=>File.WriteAllText(t,next));
                     var acl=File.GetAccessControl(Campus.State);
                     acl.SetAccessRule(new FileSystemAccessRule(Campus.Account,FileSystemRights.Write,AccessControlType.Allow));
                     File.SetAccessControl(Campus.State,acl);
-                    try{
-                        if(previous)task.Enabled=true;
-                        else{task=Register(service,folder);registered=true;}
-                        task.Run(null);
-                    }catch{
-                        if(registered)folder.DeleteTask(Campus.Name,0);
-                        else if(previous && (bool)task.Enabled)task.Enabled=false;
-                        throw;
-                    }
+                    if(!previous)task=Register(service,folder);
                     changes.Commit();
                 }
-            }finally{
-                if(enabled && !(bool)task.Enabled)task.Enabled=true;
+                Maintenance.ClearSlot(Campus.Vault,oldSlot);
             }
+            RequestTick(task);
         }
     }
 
@@ -318,20 +348,26 @@ internal static class Installation {
             return;
         }
         using(Acquire()){
-            CheckFiles(false);
+            RequireCompatible();
+            Present(Campus.Vault,true);
+            Present(Campus.Binary);Present(Campus.State);Present(GuardState.FileName);
+            foreach(string path in Journal.Files)Present(path);
             dynamic task=Existing(folder);
-            if(task!=null){
-                bool enabled=(bool)task.Enabled;
-                try{
-                    if(enabled)task.Enabled=false;
-                    WaitIdle(task);folder.DeleteTask(Campus.Name,0);
-                }catch{if(enabled)task.Enabled=true;throw;}
+            using(Maintenance.Exclusive(Campus.Dir)){
+                if(task!=null){
+                    WaitIdle(task);
+                    folder.DeleteTask(Campus.Name,0);
+                }
+                Maintenance.ClearSlot(Campus.Vault,false);
+                Maintenance.ClearSlot(Campus.Vault,true);
+                string selector=Maintenance.Selector(Campus.Vault);
+                if(Present(selector))File.Delete(selector);
+                RemoveEmpty(Campus.Vault);
+                foreach(string file in Journal.Files)File.Delete(file);
+                File.Delete(Campus.State);File.Delete(GuardState.FileName);
+                if(!RunningInstalled)File.Delete(Campus.Binary);
             }
-            File.Delete(Campus.Key);File.Delete(Campus.AdapterFile);
-            RemoveEmpty(Campus.Vault);
-            foreach(string file in Journal.Files)File.Delete(file);
-            File.Delete(Campus.State);File.Delete(GuardState.FileName);
-            if(!RunningInstalled)File.Delete(Campus.Binary);
+            File.Delete(Maintenance.Gate(Campus.Dir));
         }
         RemoveEmpty(Campus.Dir);
     }

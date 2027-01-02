@@ -26,6 +26,7 @@ internal sealed partial class HistoryView : Form {
     readonly ActionButton period=new ActionButton("tool","所有时间","clock");
     readonly ContextMenuStrip periods=new ContextMenuStrip{ShowImageMargin=false};
     readonly Adapter selected;
+    readonly NetworkProfile chosenProfile;
     readonly Font text,small,bold,mini,title,brand,heading,value,navFont,pageTitle;
     readonly Bitmap art;
     readonly bool standalone;
@@ -39,7 +40,8 @@ internal sealed partial class HistoryView : Form {
     Overview status;
     GuardInfo protection;
 
-    internal HistoryView(Adapter adapter){
+    internal HistoryView(Adapter adapter,NetworkProfile selection=null){
+        chosenProfile=selection;
         selected=adapter;
         standalone=Application.OpenForms.Count==0;
         if(standalone){
@@ -191,7 +193,7 @@ internal sealed partial class HistoryView : Form {
         try{
             if(selected!=null){await RunCheck(selected);return;}
             var list=Adapter.Available();
-            if(list.Length==0){MessageBox.Show(this,"没有已就绪的有线网卡，请先检查网线和地址。","立即检测");return;}
+            if(list.Length==0){MessageBox.Show(this,"没有已就绪的网络接口，请先检查网线和地址。","立即检测");return;}
             if(list.Length==1&&!list[0].IsVirtual){await RunCheck(list[0]);return;}
             var menu=new ContextMenuStrip{Font=text,ShowImageMargin=false};
             menu.Items.Add("选择检测网卡，本次不修改配置").Enabled=false;
@@ -209,7 +211,9 @@ internal sealed partial class HistoryView : Form {
         SetBusy(true);test.Text="检测中…";
         try{
             var h=new Health();var watch=Stopwatch.StartNew();
-            int code=await Task.Run(()=>Campus.Diagnose(adapter.Id,h));
+            bool router=status!=null&&status.Item!=null&&status.Item.Action.Contains("共享路由");
+            var target=chosenProfile??NetworkProfile.Select(adapter,router);
+            int code=await Task.Run(()=>target==null?(router?16:15):Campus.Diagnose(target,h));
             if(!closing){
                 var local=Reading.Local(h,code,watch.ElapsedMilliseconds);
                 using(var view=new DiagnosticDialog(local,true))view.ShowDialog(this);

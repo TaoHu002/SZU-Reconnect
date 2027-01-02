@@ -19,8 +19,8 @@ internal sealed class PortalHttpException : IOException {
     internal PortalHttpException(int code):base("Portal HTTP error"){StatusCode=code;}
 }
 
-// One short-lived worker, one selected adapter. Only the anonymous status
-// request may select another address. The portal, challenge and login all use
+// One short-lived worker, one selected adapter. Only anonymous status or a shared
+// portal bootstrap may select another address. The portal, challenge and login all use
 // the same verified endpoint. No retries of a request carrying account data.
 internal sealed class PortalTransport {
     const string Host="net.szu.edu.cn";
@@ -29,11 +29,17 @@ internal sealed class PortalTransport {
     int index;
     IPAddress endpoint;
     Stopwatch age;
-    enum Phase { Start, Index, Page, Rechecked, Challenge }
+    enum Phase { Start, Index, Page, Rechecked, Challenge, SharedConfirmed }
+    readonly bool router;
+    internal PortalTransport(bool shared=false){router=shared;}
+    internal bool NeedsExitCheck {get{return router&&phase!=Phase.Challenge&&phase!=Phase.Page;}}
     Phase phase;
     internal bool DefaultRouteDiffers {get;private set;}
     internal bool UsedAdapterDns {get;private set;}
     internal bool FilteredFakeIp {get;private set;}
+    // Monotonic within this single-threaded worker. After entering Write,
+    // a failed or canceled request may already have reached the server.
+    internal long WriteSequence {get;private set;}
 
     // Ask Windows to resolve the one campus name on this interface. The
     // resolver selects the configured servers and enforces system policy.
@@ -120,13 +126,25 @@ internal sealed class PortalTransport {
         Phase previous=phase;
         phase=Phase.Start;
         bool probe=path.StartsWith("cgi-bin/rad_user_info?",StringComparison.Ordinal);
-        if(!probe){
+        bool bootstrap=router&&path=="index_1.html"&&endpoint==null;
+        if(router&&probe&&previous==Phase.Challenge){
+            // This is the one late status read. Pin it to the same server.
+            // Failure consumes the challenge and cannot trigger DNS failover.
+            if(endpoint==null)throw new IOException();
+            int available=budget-(int)watch.ElapsedMilliseconds;
+            if(available<200)throw new TimeoutException();
+            string response=fetch(endpoint,available);
+            phase=Phase.SharedConfirmed;return response;
+        }
+        if(!probe&&!bootstrap){
             if(endpoint==null)throw new IOException();
             Phase next;
             if(path=="index_1.html")next=Phase.Index;
             else if(previous==Phase.Index && path.StartsWith("srun_portal_pc?",StringComparison.Ordinal))next=Phase.Page;
             else if(previous==Phase.Rechecked && path.StartsWith("cgi-bin/get_challenge?",StringComparison.Ordinal))next=Phase.Challenge;
-            else if(previous==Phase.Challenge && path.StartsWith("cgi-bin/srun_portal?",StringComparison.Ordinal)
+            else if(router&&previous==Phase.SharedConfirmed&&path.StartsWith("cgi-bin/srun_portal?",StringComparison.Ordinal)
+                    && Regex.IsMatch(path,@"[?&]action=login(&|$)")&&!path.Contains("action=logout"))next=Phase.Start;
+            else if(!router&&previous==Phase.Challenge && path.StartsWith("cgi-bin/srun_portal?",StringComparison.Ordinal)
                     && Regex.IsMatch(path,@"[?&]action=(login|logout)(&|$)"))next=Phase.Start;
             else throw new IOException();
             int available=budget-(int)watch.ElapsedMilliseconds;
@@ -163,7 +181,8 @@ internal sealed class PortalTransport {
                 bool reserve=pass==0 && tried==null && !UsedAdapterDns;
                 string reply=fetch(target,reserve?Math.Min(left,3200):left);
                 endpoint=target;
-                if(previous==Phase.Page){
+                if(bootstrap)phase=Phase.Index;
+                else if(previous==Phase.Page){
                     // A new endpoint invalidates ac_id and the portal checks.
                     // Stop before the caller can unlock the saved account.
                     if(pass!=0)throw new InvalidDataException();
@@ -181,7 +200,7 @@ internal sealed class PortalTransport {
         throw new WebException("Portal DNS unavailable",WebExceptionStatus.NameResolutionFailure);
     }
 
-    static string Fetch(string path,string id,string ip,int nic,IPAddress target,int timeout){
+    string Fetch(string path,string id,string ip,int nic,IPAddress target,int timeout){
         var watch=Stopwatch.StartNew();
         using(var client=new TcpClient(AddressFamily.InterNetwork))
         using(var stop=new CancellationTokenSource(timeout)){
@@ -205,11 +224,12 @@ internal sealed class PortalTransport {
                         if(!wait.WaitOne(Math.Max(0,timeout-(int)watch.ElapsedMilliseconds)))throw new TimeoutException();
                     tls.EndAuthenticateAsClient(handshake);
                     var current=Adapter.Find(id);
-                    if(current==null || current.Index!=nic || current.Address!=ip)throw new IOException();
+                    if(current==null || current.Index!=nic || current.Address!=ip || !Campus.Bound(current))throw new IOException();
                     var bytes=Encoding.ASCII.GetBytes("GET /"+path+" HTTP/1.1\r\nHost: "+Host+
                         "\r\nUser-Agent: SZUReconnect/"+typeof(PortalTransport).Assembly.GetName().Version.ToString(3)+
                         " (Windows)\r\nAccept-Encoding: identity\r\nCache-Control: no-cache\r\nConnection: close\r\n\r\n");
                     if(stop.IsCancellationRequested || watch.ElapsedMilliseconds>=timeout)throw new TimeoutException();
+                    WriteSequence++;
                     tls.Write(bytes,0,bytes.Length);
                     using(var input=new BufferedStream(tls)){
                         var text=ReadResponse(input);

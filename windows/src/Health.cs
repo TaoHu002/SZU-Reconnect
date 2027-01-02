@@ -21,6 +21,7 @@ internal sealed class Health {
     internal const string Skip="未测", Good="通过", DnsError="DNS 失败", Timeout="超时";
     internal string Portal="未测", A=Skip, B=Skip, Vpn="未知", Proxy="未知", UU="未知", Route="未测";
     internal string Action="";
+    internal bool DualTimeout,Rechecked;
     internal bool Internet { get {return A==Good || B==Good;} }
     internal bool Offline { get {return A!=Skip && B!=Skip && !Internet;} }
     // Established TCP rows can survive an outage. Log only the service state
@@ -33,6 +34,9 @@ internal sealed class Health {
             case 0:return "网络正常";
             case 1:return "重连成功";
             case 10:return "网卡未就绪";
+            case 15:return "等待 Wi-Fi";
+            case 16:return "网络已变化";
+            case 17:return "出口不匹配";
             case 11:return "未认证";
             case 12:return "认证状态未知";
             case 13:return "认证访问异常";
@@ -55,6 +59,7 @@ internal sealed class Health {
             case 47:return "检查超时";
             case 48:return "状态文件异常";
             case 49:return "记录写入异常";
+            case Journal.Reservation:return "重登预留中";
             default:return "检查异常";
         }
     }

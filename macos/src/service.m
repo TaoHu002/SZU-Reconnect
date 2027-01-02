@@ -1,4 +1,5 @@
 #import "common.h"
+#include "profile.h"
 #include <arpa/inet.h>
 #include <errno.h>
 #include <fcntl.h>
@@ -10,6 +11,7 @@
 #include <spawn.h>
 #include <signal.h>
 #include <limits.h>
+#include "update.h"
 
 // The daemon runs outside the user's login session. Select the System
 // file-based keychain explicitly and never prompt from a headless job.
@@ -108,29 +110,13 @@ static BOOL safeFiles(void){
 static int configure(const char *socketPath){
     NSData *input=receive(socketPath);
     NSDictionary *config=decode(input);
-    // Upgrade and toggle are authenticated admin operations. Keep the
-    // keychain item, interface, launch settings and retry state untouched.
-    if(EQ(textval(config,@"mode"),@"upgrade")||EQ(textval(config,@"mode"),@"toggle")){
-        BOOL toggle=EQ(textval(config,@"mode"),@"toggle");
-        NSData *old=[NSData dataWithContentsOfFile:@STATUS];
-        NSDictionary *d=decode(old);
-        NSString *nic=STR([NSData dataWithContentsOfFile:@NETFILE]);
-        if(!validState(d)||!boundedText(nic)||access(PLIST,F_OK))return 14;
-        NSDictionary *credentials=secrets();
-        if(!boundedText(textval(credentials,@"user"))||!boundedText(textval(credentials,@"password")))return 13;
-        Protection g=protection(d);
-        if(toggle){
-            if(!integerField(config,@"expected")||VAL(config,@"expected")!=g.enabled)return 14;
-            if(!integerField(config,@"protect")||VAL(config,@"protect")<0||VAL(config,@"protect")>1)return 11;
-            g.enabled=VAL(config,@"protect");dropSamples(&g);
-        }
-        NSMutableDictionary *next=[withGuard(d,g) mutableCopy];next[@"version"]=NUM(160);
-        if(!validState(next))return 14;
-        if(put(STATUS,JSON(next),0644)&&!launch("bootstrap"))return 0;
-        return restore(STATUS,old,0644)?15:26;
-    }
+    // This helper runs only at the installed path. No upgrade or toggle
+    // can fall through to the credential replacement path.
+    if(!config||GET(config,@"mode"))return 11;
     NSString *nic=textval(config,@"nic"),*user=textval(config,@"user"),*pw=textval(config,@"password");
-    if(!EQ(address(nic),textval(config,@"ip"))||!boundedText(user)||!boundedText(pw))return 11;
+    NSString *binding=textval(config,@"binding");LinkBinding selected;
+    if(!boundedText(binding)||!bindingParse(UTF(binding),0,&selected)||
+       !verifyLinkSelection(binding,nic,textval(config,@"ip"))||!boundedText(user)||!boundedText(pw))return 11;
     NSData *v=JSON((@{@"user":user,@"password":pw}));
     NSDictionary *job=@{@"Label":@LABEL,@"ProgramArguments":@[@TOOL,@"--tick"],
         @"RunAtLoad":@YES,@"StartInterval":NUM(60),@"ProcessType":@"Background",
@@ -147,18 +133,18 @@ static int configure(const char *socketPath){
        (!oldStatus&&!access(STATUS,F_OK)))return 14;
     NSDictionary *previous=decode(oldCred);
     BOOL same=oldCred && EQ(textval(previous,@"user"),user) && EQ(textval(previous,@"password"),pw);
-    BOOL enabled=integerField(config,@"protect")&&VAL(config,@"protect")==1;
-    NSData *nextStatus=configuredState(decode(oldStatus),same,[oldNIC isEqualToData:DATA(nic)],enabled);
+    BOOL enabled=bindingMode(&selected)!=2&&integerField(config,@"protect")&&VAL(config,@"protect")==1;
+    NSData *nextStatus=configuredState(decode(oldStatus),same,[oldNIC isEqualToData:DATA(binding)],enabled);
     NSMutableDictionary *marked=[decode(nextStatus) mutableCopy];
-    marked[@"version"]=NUM(160);nextStatus=JSON(marked);
+    marked[@"link"]=NUM(bindingMode(&selected));marked[@"version"]=NUM(170);marked[@"completed"]=@0;nextStatus=JSON(marked);
     if(!validState(decode(nextStatus)))return 14;
     int code=13;
     if(!item(NO,v,NULL)){
         NSDictionary *readback=secrets();
         if(EQ(textval(readback,@"user"),user)&&EQ(textval(readback,@"password"),pw)){
             code=14;
-            if(put(NETFILE,DATA(nic),0600)&&put(PLIST,plist,0644)&&put(STATUS,nextStatus,0644)){
-                if(!launch("bootstrap"))return 0;
+            if(verifyLinkSelection(binding,nic,textval(config,@"ip"))&&put(NETFILE,DATA(binding),0600)&&put(PLIST,plist,0644)&&put(STATUS,nextStatus,0644)){
+                if(!launch("print")||!launch("bootstrap"))return 0;
                 code=15;
             }
         }
@@ -169,42 +155,103 @@ static int configure(const char *socketPath){
     if(!restore(PLIST,oldPlist,0644))code=26;
     return code;
 }
-static int setup(const char *socketPath){
-    if(mkdir(BASE,0755) && errno!=EEXIST)return 20;
-    if(!safeDir()||!safeFiles())return 20;
-    if(chmod(BASE,0755))return 20;
-    int lock=open(BASE "/.lock",O_CREAT|O_NOFOLLOW|O_RDWR|O_CLOEXEC,0600);
-    if(lock<0||flock(lock,LOCK_EX|LOCK_NB))return 21;
+// A validated, root-owned backup remains until the new worker records
+// its first completed tick. Never unload a healthy job to swap its file.
+static int invokeInstalled(const char *socketPath){
+    char *const args[]={TOOL,socketPath?"--configure":"--verify-upgrade",(char *)socketPath,NULL};
+    char *const env[]={"PATH=/usr/bin:/bin:/usr/sbin:/sbin","HOME=/var/root",NULL};
+    pid_t pid;int status=0;
+    if(posix_spawn(&pid,TOOL,NULL,NULL,args,env))return 23;
+    pid_t p;do{p=waitpid(pid,&status,0);}while(p<0&&errno==EINTR);
+    return p==pid&&WIFEXITED(status)?WEXITSTATUS(status):23;
+}
+static int verifyUpgrade(void){
+    NSString *nic=STR([NSData dataWithContentsOfFile:@NETFILE]);
+    LinkBinding stored;
+    if(!validState(state())||!boundedText(nic)||!bindingParse(UTF(nic),0,&stored)||access(PLIST,F_OK))return 14;
+    NSDictionary *cred=secrets();
+    return boundedText(textval(cred,@"user"))&&boundedText(textval(cred,@"password"))?0:13;
+}
+static int toggleGuard(const char *socketPath){
+    NSDictionary *config=decode(receive(socketPath)),*d=state();
+    if(!validState(d)||!integerField(d,@"version")||VAL(d,@"version")!=170||
+       !EQ(textval(config,@"mode"),@"toggle")||access(PLIST,F_OK)||access(TOOL,F_OK))return 14;
+    Protection g=protection(d);
+    if(!integerField(config,@"expected")||VAL(config,@"expected")!=g.enabled)return 14;
+    if(!integerField(config,@"protect")||VAL(config,@"protect")<0||VAL(config,@"protect")>1)return 11;
+    // Disabling protection never requires a keychain read.
+    if(VAL(config,@"protect")){
+        NSString *binding=STR([NSData dataWithContentsOfFile:@NETFILE]);LinkBinding current;
+        if(!boundedText(binding)||!bindingParse(UTF(binding),0,&current)||bindingMode(&current)==2)return 14;
+        int rc=invokeInstalled(NULL);if(rc)return rc;
+    }
+    g.enabled=VAL(config,@"protect");dropBaseline(&g);
+    NSMutableDictionary *next=[withGuard(d,g) mutableCopy];
+    next[@"guardReason"]=@0;
+    return validState(next)&&put(STATUS,JSON(next),0644)?0:14;
+}
+static int stageWorker(const char *socketPath,BOOL upgrade){
     char me[PATH_MAX];uint32_t cap=sizeof me;
     if(_NSGetExecutablePath(me,&cap))return 22;
     NSData *binary=[NSData dataWithContentsOfFile:S(me)];
-    if(!binary || [binary length]<4096)return 22;
-    BOOL old=access(TOOL,F_OK)==0;
-    if(!access(TOOL ".prior",F_OK))return 26;
-    if(!put(TOOL ".new",binary,0700)){unlink(TOOL ".new");return 22;}
-    int stopped=stopJob(NO);
-    if(stopped<0){unlink(TOOL ".new");return 25;}
-    if(old&&rename(TOOL,TOOL ".prior")){
-        unlink(TOOL ".new");
-        return stopped&&launch("bootstrap")?26:22;
+    if(binary.length<4096)return 22;
+    BOOL prior=!access(TOOL ".prior",F_OK);
+    // Recover the missing-file interval left only by older installers.
+    if(prior&&access(TOOL,F_OK)){
+        if(!upgrade||rename(TOOL ".prior",TOOL))return 26;
+        prior=NO;
+        if(launch("print")&&launch("bootstrap"))return 15;
     }
+    BOOL old=!access(TOOL,F_OK);
+    NSData *current=old?[NSData dataWithContentsOfFile:@TOOL]:nil;
+    if(old&&current.length<4096)return 22;
+    if(!upgrade&&old){
+        if(![current isEqualToData:binary])return 27;
+        if(prior)return 28;
+        return invokeInstalled(socketPath);
+    }
+    if(upgrade){
+        NSDictionary *d=state();
+        if(!old||access(PLIST,F_OK)||!validState(d))return 14;
+        if(integerField(d,@"version")&&VAL(d,@"version")>170)return 27;
+        if([current isEqualToData:binary]){
+            int rc=invokeInstalled(NULL);
+            if(rc)return rc;
+            return !launch("print")||!launch("bootstrap")?0:15;
+        }
+        // Only replace a stale prior after the current binary was confirmed.
+        if(prior&&!completedWorker(d)){
+            NSData *backup=[NSData dataWithContentsOfFile:@TOOL ".prior"];
+            if(![current isEqualToData:backup]){
+                // A 1.6.0 install may have left a prior file after swapping
+                // successfully. Validate the active worker using its status.
+                if(!integerField(d,@"version")||(VAL(d,@"version")!=160&&!(VAL(d,@"version")==161&&VAL(d,@"completed")==1))||
+                   VAL(d,@"code")==9||VAL(d,@"code")==20||launch("print"))return 28;
+            }
+        }
+    }else if(!access(PLIST,F_OK)||prior)return 26;
+    if(!put(TOOL ".new",binary,0700)){unlink(TOOL ".new");return 22;}
+    if(old&&!put(TOOL ".prior",current,0700)){unlink(TOOL ".new");return 22;}
+    // The canonical path always names either the new or the previous executable.
     if(rename(TOOL ".new",TOOL)){
         unlink(TOOL ".new");
-        if(old&&rename(TOOL ".prior",TOOL))return 26;
-        return stopped&&launch("bootstrap")?26:22;
+        if(old)unlink(TOOL ".prior");
+        return 22;
     }
-    // Create the keychain item from its final execution path.
-    char *const args[]={TOOL,"--configure",(char *)socketPath,NULL};
-    char *const env[]={"PATH=/usr/bin:/bin:/usr/sbin:/sbin","HOME=/var/root",NULL};
-    pid_t pid;int status=0,rc=23;
-    if(!posix_spawn(&pid,TOOL,NULL,NULL,args,env)){
-        pid_t p;do{p=waitpid(pid,&status,0);}while(p<0&&errno==EINTR);
-        if(p==pid&&WIFEXITED(status))rc=WEXITSTATUS(status);
-    }
+    int rc=invokeInstalled(socketPath);
+    if(!rc&&upgrade&&launch("print")&&launch("bootstrap"))rc=15;
     if(rc){
-        if(old){if(rename(TOOL ".prior",TOOL))return 26;}else if(unlink(TOOL))return 26;
-        if(rc!=26&&stopped&&launch("bootstrap"))return 26;
-    }else if(old && unlink(TOOL ".prior"))return 17;
+        if(old){if(rename(TOOL ".prior",TOOL))return 26;}
+        else if(unlink(TOOL))return 26;
+    }
+    return rc;
+}
+static int setup(const char *socketPath,BOOL upgrade,BOOL toggle){
+    if(mkdir(BASE,0755)&&errno!=EEXIST)return 20;
+    if(!safeDir()||!safeFiles()||chmod(BASE,0755))return 20;
+    int lock=open(BASE "/.lock",O_CREAT|O_NOFOLLOW|O_RDWR|O_CLOEXEC,0600);
+    if(lock<0||flock(lock,LOCK_EX|LOCK_NB))return 21;
+    int rc=!safeDir()||!safeFiles()?20:toggle?toggleGuard(socketPath):stageWorker(socketPath,upgrade);
     close(lock);return rc;
 }
 static int removeJob(void){
@@ -235,7 +282,10 @@ static int removeJob(void){
 int control(int argc,char **argv){
     if(geteuid()!=0)return 77;
     umask(0022);
-    if(argc==3&&!strcmp(argv[1],"--install"))return setup(argv[2]);
+    if(argc==3&&!strcmp(argv[1],"--install"))return setup(argv[2],NO,NO);
+    if(argc==2&&!strcmp(argv[1],"--upgrade"))return setup(NULL,YES,NO);
+    if(argc==3&&!strcmp(argv[1],"--toggle"))return setup(argv[2],NO,YES);
+    if(argc==2&&!strcmp(argv[1],"--verify-upgrade")&&safeDir()&&safeFiles())return verifyUpgrade();
     if(argc==3&&!strcmp(argv[1],"--configure")&&safeDir()&&safeFiles())return configure(argv[2]);
     if(argc==2&&!strcmp(argv[1],"--remove"))return removeJob();
     if(argc==2&&!strcmp(argv[1],"--tick")&&safeDir()&&safeFiles()){
@@ -245,7 +295,21 @@ int control(int argc,char **argv){
         if(fstat(lock,&locked)||lstat(BASE "/.lock",&active)||
            locked.st_dev!=active.st_dev||locked.st_ino!=active.st_ino||
            !safeDir()||!safeFiles()||access(PLIST,F_OK))return 20;
-        int status=tick();close(lock);
+        BOOL pending=!access(TOOL ".prior",F_OK);
+        if(pending){
+            int check=verifyUpgrade();
+            if(check){
+                // Do not give an older worker a corrupt/unreadable state.
+                if(check==13&&rename(TOOL ".prior",TOOL))return 26;
+                return check;
+            }
+        }
+        int status=tick();
+        if(pending){
+            if(status==31){if(rename(TOOL ".prior",TOOL))return 26;}
+            else if(completedWorker(state())&&unlink(TOOL ".prior"))return 17;
+        }
+        close(lock);
         return status==31?31:0;
     }
     return 64;

@@ -116,6 +116,32 @@ internal partial class SelfTest {
             }))&&changes==2,"new address invalidates previous site verification");
         Assert(TransportRejected<IOException>(()=>run(challenge))&&TransportRejected<IOException>(()=>run(login))&&sends==7,
             "no account data after an endpoint change");
+        // Simulate a complete shared tick at the transport boundary, including
+        // bootstrap, transfer between layers, late status and read-back.
+        var router=new PortalTransport(true);
+        Func<string,string> route=path=>router.Execute(path,"card",source,7,6500,dns,success);
+        Action readShared=()=>{
+            if(router.NeedsExitCheck){route(index);route(page);}
+            route(probe);
+        };
+        Assert(router.NeedsExitCheck&&TransportRejected<IOException>(()=>route(login)),"router cannot directly submit");
+        readShared();
+        Action setupShared=()=>{
+            route(index);route(page);Assert(!router.NeedsExitCheck,"verified page ready");
+            readShared();route(challenge);Assert(!router.NeedsExitCheck,"late status stays on same endpoint");
+        };
+        setupShared();readShared();
+        Assert(route(login)=="ok"&&router.NeedsExitCheck,"shared login end to end");
+        readShared();
+        Assert(TransportRejected<IOException>(()=>route(login)),"no replay after read-back");
+        setupShared();
+        Assert(TransportRejected<IOException>(()=>route(login)),"shared always requires last check");
+        setupShared();readShared();
+        Assert(TransportRejected<IOException>(()=>route("cgi-bin/srun_portal?action=logout")),"shared can never logout");
+        setupShared();int attempts=0;
+        Assert(TransportRejected<TimeoutException>(()=>router.Execute(probe,"card",source,7,6500,dns,
+            (address,ms)=>{attempts++;throw new TimeoutException();}))&&attempts==1&&
+            TransportRejected<IOException>(()=>route(login)),"failed late check invalidates challenge without retry");
         var slow=new PortalTransport();
         Func<int,int,IPAddress[]> same=(nic,ms)=>new[]{wired};
         Func<IPAddress,int,string> slowReply=(address,ms)=>{

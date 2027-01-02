@@ -34,6 +34,26 @@ static inline int replyOK(const uint8_t *p,size_t n,int expected){
 }
 
 enum { CheckDNS=-3, CheckTimeout=-2, CheckRejected=-1, CheckSkipped=0, CheckPassed=1 };
+// Stable public status values, with no host, interface or account identifiers.
+enum { GuardOK, GuardPath, GuardTime, GuardResolver, GuardTraffic, GuardAccount,
+       GuardPreflight, GuardChanged, GuardUnsent };
+enum { TickSeconds=58, RecoveryReserveSeconds=28 };
+static inline int inRecoveryBudget(uint64_t elapsedNS){
+    // The daemon has a 58 s watchdog. Keep 28 s for logout and a fresh login.
+    return elapsedNS<(TickSeconds-RecoveryReserveSeconds)*1000000000ULL;
+}
+static inline int verificationFits(uint64_t elapsedNS,unsigned ms){
+    // Leave at least a second for the final durable record.
+    unsigned limit=(TickSeconds-1)*1000;
+    return ms<limit&&elapsedNS<(limit-ms)*1000000ULL;
+}
+static inline int publicDestination(const uint8_t *v){
+    if(!usableIPv4(v))return 0;
+    unsigned a=v[0],b=v[1],c=v[2];
+    return a!=10&&!(a==100&&b>=64&&b<=127)&&!(a==172&&b>=16&&b<=31)&&
+        !(a==192&&(b==0||b==168||(b==88&&c==99)))&&
+        !(a==198&&(b==18||b==19||(b==51&&c==100)))&&!(a==203&&b==0&&c==113);
+}
 
 static inline int timeoutPhase(double dns,double tcp,int status){
     if(status!=0||tcp!=0)return CheckRejected;

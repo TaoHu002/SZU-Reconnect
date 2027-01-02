@@ -155,8 +155,15 @@ internal sealed partial class HistoryView {
     void PaintHeading(Graphics g){
         Ui.DrawText(g,expanded?"检查记录":"连接概览",pageTitle,Ui.Rect(28,10,126,49),Ui.Ink);
         using(var pen=new Pen(Ui.Border))g.DrawLine(pen,Ui.Px(137),Ui.Px(26),Ui.Px(137),Ui.Px(44));
-        string caption=expanded?"双击一条记录或按 Enter 查看详情":"深圳大学   /   教学办公区有线网络";
-        Ui.DrawText(g,caption,text,Ui.Rect(155,16,322,39),Ui.Muted);
+        string caption=expanded?"双击一条记录或按 Enter 查看详情":"深圳大学   /   校园网连接中心";
+        string steps=status.Item==null?"":status.Item.Action;
+        string mode=steps.Contains("共享路由")?"共享路由器":steps.Contains("无线直连")?"Wi-Fi 直连":steps.Contains("有线直连")?"有线直连":null;
+        if(!expanded&&mode!=null){
+            Ui.DrawText(g,"深圳大学",text,Ui.Rect(155,16,78,39),Ui.Muted);
+            Ui.Fill(g,Ui.Rect(228,21,141,28),14,Ui.GoodTint);
+            Ui.Symbol(g,mode=="共享路由器"?"route":mode=="有线直连"?"ethernet":"wifi",Ui.Px(241),Ui.Px(27),Ui.Px(16),Ui.Green);
+            Ui.DrawText(g,mode,small,Ui.Rect(265,21,102,28),Ui.Green);
+        }else Ui.DrawText(g,caption,text,Ui.Rect(155,16,322,39),Ui.Muted);
         if(!expanded && status.Item!=null && status.Item.ConnectionHint!=""){
             var signal=status.Item;
             bool alert=signal.RouteWarning || signal.Action.Contains("认证默认路由异常") || signal.Code==41 || signal.Code==46;

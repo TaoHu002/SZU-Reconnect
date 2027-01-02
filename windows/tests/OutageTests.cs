@@ -10,31 +10,72 @@ internal partial class SelfTest {
     static string Persist(int code,RetryState r,DateTime when){
         return string.Format(CultureInfo.InvariantCulture,"{0}|{1}|{2}|{3}",Stamp(when),code,r.Attempts,r.Last);
     }
-    static void StaleChecks(){
-        var h=new Health{Portal="在线",Route="所选网卡",A=Health.Timeout,B=Health.Timeout,Action=StaleSession.Sample};
-        var rows=Enumerable.Range(1,3).Select(i=>Journal.Line(h,40,Stamp(Noon.AddMinutes(-i)),10500).Split('\t')).ToList();
-        var state=rows[0][0]+"|40|0|0";
-        Assert(!StaleSession.Eligible(rows,Noon,state),"no prior good signal");
-        var good=new Health{Portal="在线",Route="所选网卡",A=Health.Good,B=Health.Good};
-        rows.Add(Journal.Line(good,0,Stamp(Noon.AddMinutes(-4)),300).Split('\t'));
-        Assert(StaleSession.Eligible(rows,Noon,state),"sustained confirmed dual outage");
-        Assert(!StaleSession.Eligible(rows,Noon.AddSeconds(-1),state),"too soon");
-        Assert(!StaleSession.Eligible(rows,Noon.AddMinutes(2),state),"gap on resume");
-        Assert(!StaleSession.Eligible(rows,Noon,state+"1"),"state mismatch");
-        foreach(int c in new[]{0,1,3,4,5,9,10}){
-            string old=rows[1][c];rows[1][c]=c==0?Stamp(Noon.AddMinutes(-7)):"其他";
-            Assert(!StaleSession.Eligible(rows,Noon,state),"evidence broken "+c);
-            rows[1][c]=old;
+    static readonly string Identity=GuardState.Session("nic-A","192.0.2.1","sample-user",100);
+    static StateFile PreviousSample(long when,int code){
+        return StateFile.Parse(Stamp(new DateTime(when,DateTimeKind.Utc).ToLocalTime())+"|"+code+"|0|0");
+    }
+    static GuardState Series(bool recovery,long now,int lastSecond,int bad=-1,
+                             bool baseline=true,string switched=null,bool stateMismatch=false){
+        long start=now-180*TimeSpan.TicksPerSecond;
+        var g=new GuardState{Available=true,Enabled=true,Proof=start-1,Reserved=recovery?start-1:0};
+        if(!recovery && baseline)g.Sample(start-TimeSpan.TicksPerMinute,Identity,true,false,null);
+        long previous=start-TimeSpan.TicksPerMinute;
+        for(int i=0;i<4;i++){
+            long t=i==3?start+lastSecond*TimeSpan.TicksPerSecond:start+i*TimeSpan.TicksPerMinute;
+            var state=PreviousSample(previous,recovery?0:40);
+            if(stateMismatch && i==3)state=PreviousSample(previous,25);
+            g.Sample(t,i==3 && switched!=null?switched:Identity,recovery&&i!=bad,!recovery&&i!=bad,state);
+            string data=g.Encode();
+            Assert(data.Length<=256 && !data.Contains("sample-user")&&!data.Contains("192.0.2.1"),"compact private evidence");
+            g=GuardState.Decode(data,t);
+            Assert(g.Available,"evidence survives a worker restart");
+            previous=t;
         }
+        return g;
+    }
+    static void StaleChecks(){
+        long now=Noon.ToUniversalTime().Ticks;
+        var g=Series(false,now,180);
+        Assert(g.Ready(now),"sustained confirmed dual outage");
+        Assert(!Series(false,now,180,-1,false).Ready(now),"no prior good signal");
+        Assert(!Series(false,now,179).Ready(now),"too soon");
+        Assert(!Series(false,now,300).Ready(now+120*TimeSpan.TicksPerSecond),"gap on resume");
+        Assert(!Series(false,now,180,-1,true,null,true).Ready(now),"state mismatch");
+        Assert(!Series(false,now,180,1).Ready(now),"interrupted outage");
+        Assert(!Series(false,now,180,3).Ready(now),"missing current sample");
+        foreach(string key in new[]{"",GuardState.Session("nic-B","192.0.2.1","sample-user",100),
+                GuardState.Session("nic-A","192.0.2.2","sample-user",100),
+                GuardState.Session("nic-A","192.0.2.1","other-user",100),
+                GuardState.Session("nic-A","192.0.2.1","sample-user",101)}){
+            Assert(!Series(false,now,180,-1,true,key).Ready(now),"scope must be unchanged");
+        }
+        Assert(!g.TryReserve(now,g.Encode()+"x"),"cannot reserve against stale snapshot");
+        Assert(g.TryReserve(now,g.Encode()) && g.Reserved==now && !g.Ready(now),"single durable reservation");
+        Assert(!g.CancelUnsent(now-1) && g.Reserved==now,"never cancel a different reservation");
+        var incident=new Health();
+        StaleSession.ReleaseIfUnsent(incident,now,9,10,g.CancelUnsent);
+        Assert(g.Reserved==now && incident.Action=="","ambiguous response keeps the reservation");
+        StaleSession.ReleaseIfUnsent(incident,now,9,9,g.CancelUnsent);
+        Assert(g.Reserved==0 && !g.Ready(now) && incident.Action.Contains("已撤销"),"unsent request requires new samples");
+        var good=Series(false,now,180);
+        var raw=good.Encode();
+        for(int i=0;i<raw.Length;i++)
+            Assert(!GuardState.Decode(raw.Substring(0,i),now).Available,"torn v2 guard");
+        good.ResetEvidence();
+        Assert(good.Verified && !good.Ready(now),"settings discard observations only");
+        good.Sample(now-TimeSpan.TicksPerDay,Identity,true,false,null);
+        for(int i=3;i>=0;i--){
+            long t=now-i*TimeSpan.TicksPerMinute;
+            good.Sample(t,Identity,false,true,PreviousSample(t-TimeSpan.TicksPerMinute,40));
+        }
+        Assert(!good.Ready(now),"24 h baseline expiry");
+        var h=SilentSample();
+        h.Action="unrelated display text";
+        Assert(StaleSession.Observe(40,h,new RetryState(),now),"presentation independent evidence");
+        h.Action=StaleSession.Sample;h.DualTimeout=false;
+        Assert(!StaleSession.Observe(40,h,new RetryState(),now),"display text cannot grant eligibility");
         h.Note(StaleSession.Marker);
-        rows.Add(Journal.Line(h,40,Stamp(Noon.AddHours(-23)),10000).Split('\t'));
-        Assert(StaleSession.Eligible(rows,Noon,state),"new incident after a healthy baseline");
-        rows[3][4]=Health.Timeout;
-        Assert(!StaleSession.Eligible(rows,Noon,state),"cannot borrow a baseline from a prior outage");
-        rows[3][4]=Health.Good;
-        rows.Last()[0]=Stamp(Noon.AddHours(-25));
-        Assert(StaleSession.Eligible(rows,Noon,state),"healthy baseline still required");
-        Assert(new Reading(rows.Last()).Action.Contains(StaleSession.Marker),"safe marker in report");
+        Assert(new Reading(Journal.Line(h,40,Stamp(Noon),10000).Split('\t')).Action.Contains(StaleSession.Marker),"safe marker in report");
         foreach(var fault in new[]{"其他网卡","无路由","路径不同","未知"}){
             h.Route=fault;
             Assert(!StaleSession.TimedOut(h),"route veto "+fault);
@@ -46,24 +87,20 @@ internal partial class SelfTest {
         }
     }
     static void IncidentChecks(){
+        long now=Noon.ToUniversalTime().Ticks;
+        Assert(Series(true,now,180).Reserved==0,"three full minutes restored");
+        Assert(Series(true,now,179).Reserved!=0,"still inside recovery window");
+        Assert(Series(true,now,180,-1,true,null,true).Reserved!=0,"status mismatch");
+        Assert(Series(true,now,240).Reserved!=0,"sleep gap");
+        Assert(Series(true,now,180,2).Reserved!=0,"interrupted recovery");
+        Assert(Series(true,now,180,-1,true,"").Reserved!=0,"unknown account cannot rearm");
         var normal=new Health{Portal="在线",Route="所选网卡",A=Health.Good,B=Health.Good};
-        var rows=Enumerable.Range(1,3).Select(i=>Journal.Line(normal,0,Stamp(Noon.AddMinutes(-i)),250).Split('\t')).ToList();
-        var state=rows[0][0]+"|0|0|0";
+        Assert(StaleSession.Healthy(1,normal),"confirmed login starts recovery window");
+        normal.Rechecked=true;
+        Assert(!StaleSession.Healthy(0,normal),"recheck cannot count as stable");
+        normal.Rechecked=false;normal.B=Health.Timeout;
+        Assert(!StaleSession.Healthy(0,normal),"both sites required to recover");
         var start=Noon.AddHours(-1).ToUniversalTime().Ticks;
-        Assert(StaleSession.Stable(rows,Noon,state,start),"three full minutes restored");
-        Assert(!StaleSession.Stable(rows,Noon.AddSeconds(-1),state,start),"still inside recovery window");
-        Assert(!StaleSession.Stable(rows,Noon,state,Noon.AddMinutes(-2).ToUniversalTime().Ticks),"no proof before reservation");
-        Assert(!StaleSession.Stable(rows,Noon,state+"1",start),"status mismatch");
-        Assert(!StaleSession.Stable(rows,Noon.AddMinutes(1),state,start),"sleep gap");
-        Assert(!StaleSession.Stable(rows,Noon,state,0),"no active incident");
-        Assert(!StaleSession.Stable(rows.Take(2),Noon,state,start),"short recovery");
-        foreach(int c in new[]{0,1,3,4,5,9,10}){
-            var saved=rows[1][c];rows[1][c]=c==0?Stamp(Noon.AddMinutes(-4)):c==10?"复查恢复":"异常";
-            Assert(!StaleSession.Stable(rows,Noon,state,start),"interrupted recovery "+c);
-            rows[1][c]=saved;
-        }
-        rows[2][1]="1";rows[2][10]=StaleSession.Marker;
-        Assert(StaleSession.Stable(rows,Noon,state,start),"confirmed login starts recovery window");
         var guard=new GuardState{Available=true,Enabled=true,Reserved=start,Proof=start};
         Assert(new GuardInfo(true,"1.5.1.0",guard,Noon).Cooling,"waiting for health");
         Assert(!new GuardInfo(true,"1.5.1.0",guard,Noon).Summary.Contains("24 小时"),"no daily countdown");

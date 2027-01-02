@@ -82,7 +82,9 @@
     NSDate *midnight=[NSCalendar.currentCalendar startOfDayForDate:NSDate.date];
     NSDictionary *d=summaryFor(rows,now,(long long)midnight.timeIntervalSince1970);
     metrics[0].stringValue=!rows.count?@"—":F(@"%lld 段",VAL(d,@"outages"));
-    metrics[1].stringValue=!rows.count?@"—":F(@"%lld 分钟",VAL(d,@"duration")/60);
+    long long duration=VAL(d,@"duration");
+    metrics[1].stringValue=!rows.count||(!duration&&VAL(d,@"outages"))?@"—":
+        duration>0&&duration<60?@"< 1 分钟":F(@"%lld 分钟",duration/60);
     metrics[2].stringValue=!rows.count?@"—":F(@"%lld 次",VAL(d,@"logins"));
     NSArray *colors=@[NSColor.separatorColor,rgb(0x19ae92),NSColor.systemOrangeColor,NSColor.systemRedColor];
     NSArray *labels=@[@"无记录",@"正常",@"部分可用",@"异常"];
@@ -100,18 +102,22 @@
         [formatted addObject:F(@"%@  #%-2d  %@  %@  %@%@",stamp([r[Stamp] longLongValue]),c,
             descriptionFor(c),sites,note,[r[Locked] intValue]?@" 暂停":@"")];
     }
+    if(!rows)[formatted addObject:@"历史暂时无法读取。原文件已保留，请检查磁盘状态。"];
     lines=formatted;[self filterRows:nil];
     NSDictionary *current=preview?nil:state();
     BOOL installed=preview||access(PLIST,F_OK)==0;
-    manage.enabled=installed;
-    manage.title=!installed?@"后台未安装":!preview&&(!integerField(current,@"version")||VAL(current,@"version")!=160)?
+    BOOL future=integerField(current,@"version")&&VAL(current,@"version")>170;
+    BOOL shared=validState(current)&&VAL(current,@"link")==2&&VAL(current,@"version")==170;
+    manage.enabled=installed&&!future&&!shared;
+    manage.title=shared?@"共享网络不注销":future?@"请用新版应用管理":!installed?@"后台未安装":!preview&&(!integerField(current,@"version")||VAL(current,@"version")!=170)?
         @"保留配置更新后台":preview||(validState(current)&&protection(current).enabled)?@"关闭保护性重登":@"开启保护性重登";
 }
 -(void)manageWorker:(id)sender{
     if(preview||busy||access(PLIST,F_OK))return;
     NSDictionary *current=state();
     if(!validState(current)){NSBeep();return;}
-    BOOL upgrade=!integerField(current,@"version")||VAL(current,@"version")!=160;
+    BOOL upgrade=!integerField(current,@"version")||VAL(current,@"version")!=170;
+    if(!upgrade&&VAL(current,@"link")==2)return;
     BOOL enable=!protection(current).enabled;
     NSAlert *dialog=[NSAlert new];
     dialog.messageText=upgrade?@"保留现有配置更新后台？":enable?@"启用保护性重登？":@"关闭保护性重登？";
@@ -125,7 +131,13 @@
         @"expected":NUM(!enable)})));
     [self setBusy:NO];
     NSDictionary *result=state();
-    if(ok&&validState(result))protect.state=protection(result).enabled;
+    if(ok&&validState(result))protect.state=paths.selectedSegment!=2&&protection(result).enabled;
+    if(ok&&upgrade){
+        NSAlert *note=[NSAlert new];
+        note.messageText=@"已放入新版后台";
+        note.informativeText=@"下一轮检查结束后，概览会显示 v1.7.0。确认运行前会保留旧版备份。";
+        [note addButtonWithTitle:@"知道了"];[note runModal];
+    }
     [self update:nil];[self reloadHistory:nil];
 }
 -(void)remoteCheck:(id)sender{
@@ -159,7 +171,7 @@
     panel.message=@"导出最近最多 2,880 条检查时间和结果。不含账号、密码、IP 或请求内容。";
     if([panel runModal]!=NSModalResponseOK)return;
     NSError *error=nil;
-    NSString *body=F(@"SZU Reconnect 1.6.0 · macOS\n华为 / Apple   ·   本地时间，最新在前\n%@\n",
+    NSString *body=F(@"SZU Reconnect 1.7.0 · macOS\n华为 / Apple   ·   本地时间，最新在前\n%@\n",
         [lines componentsJoinedByString:@"\n"]);
     if(![body writeToURL:panel.URL atomically:YES encoding:NSUTF8StringEncoding error:&error])[NSApp presentError:error];
 }

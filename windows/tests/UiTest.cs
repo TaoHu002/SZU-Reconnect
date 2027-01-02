@@ -42,7 +42,7 @@ class UiTest {
             var log=new System.Collections.Generic.List<string>();
             for(int i=1439;i>=0;i--){
                 var h=new Health{Portal="在线",A=Health.Good,B=Health.Good,Route="所选网卡",UU="已有连接",Vpn="虚拟网卡开",Proxy="发现进程"};
-                int c=0;
+                int c=0;h.Note("无线直连");
                 if(i==23){c=1;h.Note("确认掉线，认证第 1 次");h.Note("已重新认证");}
                 if(i==9||i==198){h.B=Health.Timeout;}
                 if(i==455||i==830){c=45;h.Portal=Health.Timeout;h.Note("复查认证");}
@@ -184,6 +184,27 @@ class UiTest {
                 held.Note(StaleSession.Sample+"，"+StaleSession.Held);
                 File.WriteAllText(Journal.Current,Journal.Line(held,40,now.ToString(Journal.Stamp),15500)+"\r\n");
                 File.WriteAllText(Campus.State,now.ToString(Journal.Stamp)+"|40|0|0");
+                var observe=new GuardState{Available=true,Enabled=true,Proof=proof};
+                var scope=GuardState.Session("mock","192.0.2.1","fixture",123);
+                observe.Sample(now.ToUniversalTime().AddMinutes(-3).Ticks,scope,true,false,null);
+                for(int minute=-2;minute<=0;minute++){
+                    var at=now.AddMinutes(minute);
+                    var prior=StateFile.Parse(at.AddMinutes(-1).ToString(Journal.Stamp)+"|40|0|0");
+                    observe.Sample(at.ToUniversalTime().Ticks,scope,false,true,prior);
+                }
+                File.WriteAllText(GuardState.FileName,observe.Encode());
+                held.Action=StaleSession.Sample;
+                File.WriteAllLines(Journal.Current,Enumerable.Range(-2,3).Select(n=>Journal.Line(held,40,now.AddMinutes(n).ToString(Journal.Stamp),12360)));
+                refreshView.Invoke(v,new object[]{true});Snap(v,"observing");
+                if(!v.AccessibleDescription.Contains("已观察 120 秒"))throw new Exception("observation progress");
+                observe.Defer(now.ToUniversalTime().Ticks);
+                File.WriteAllText(GuardState.FileName,observe.Encode());
+                held.Action="等待保护预检";
+                File.WriteAllText(Journal.Current,Journal.Line(held,40,now.ToString(Journal.Stamp),12360)+Environment.NewLine);
+                refreshView.Invoke(v,new object[]{true});Snap(v,"preflight");
+                if(!v.AccessibleDescription.Contains("21:44:16"))throw new Exception("protected retry deadline");
+                held.Action=StaleSession.Sample+"，"+StaleSession.Held;
+                File.WriteAllText(Journal.Current,Journal.Line(held,40,now.ToString(Journal.Stamp),15500)+Environment.NewLine);
                 guardRecord.Reserved=now.ToUniversalTime().AddMinutes(-12).Ticks;
                 File.WriteAllText(GuardState.FileName,guardRecord.Encode());
                 refreshView.Invoke(v,new object[]{true});Snap(v,"cooldown");
@@ -225,6 +246,14 @@ class UiTest {
             if(!save.Enabled)throw new Exception("Missing adapter");
             select.Text="以太网  ·  192.0.2.1  ·  Gigabit Ethernet";
             select.Focus();Snap(f,"new-setup");
+            var modes=Field<Button[]>(f,"modes");
+            modes[1].PerformClick();Application.DoEvents();
+            if(!select.Text.Contains("SZU_WLAN")||list.Items.Count!=1||!guard.Enabled)throw new Exception("wireless binding");
+            Snap(f,"wifi-setup");
+            modes[2].PerformClick();Application.DoEvents();
+            if(!save.Enabled||guard.Checked||guard.Enabled||list.Items.Count!=3)throw new Exception("router guard");
+            list.Items[2].PerformClick();Snap(f,"router-setup");
+            modes[0].PerformClick();Application.DoEvents();
             save.PerformClick();
             if(!user.Invalid)throw new Exception("Missing user validation");
             user.Input.Text=new string('u',150);save.PerformClick();

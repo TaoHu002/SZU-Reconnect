@@ -7,7 +7,9 @@
 #include <ifaddrs.h>
 #include <net/if.h>
 #include <signal.h>
+#include <dispatch/dispatch.h>
 
+#include "link.inc"
 static BOOL validNIC(const char *n){
     return n && !strncmp(n,"en",2) && n[2] && strlen(n)<IFNAMSIZ && strspn(n+2,"0123456789")==strlen(n+2);
 }
@@ -26,6 +28,10 @@ NSArray *interfaces(void){
     freeifaddrs(list);return out;
 }
 NSString *address(NSString *nic){
+    if(active.nic[0]){
+        linkIssue=linkCheck(&active,nic);
+        if(linkIssue)return nil;
+    }
     NSArray *choices=interfaces();
     NSString *selected=nil;
     for(unsigned long i=0;i<[choices count];i++){
@@ -53,29 +59,34 @@ static NSString *escaped(NSString *s){
 // never the command line. No redirects, cookies, user .curlrc, proxy or logs.
 // Each UI check uses its own thread. Keep response metadata separate from
 // the (sensitive) payload and never let an external probe set a login hold.
-static _Thread_local int transfer, httpCode, authSignal;
-static _Thread_local int scoped,timeoutKind;
+typedef struct {int transfer,httpCode,timeoutKind,mayHaveSent;} Transfer;
+static _Thread_local Transfer portalRequest;
+static _Thread_local int authSignal,scoped;
+static _Thread_local BOOL recovering;
 static NSString *bindingKey(void){return @"szu.portal.ipv4";}
-static NSString *fetch(NSString *ip,NSString *url,int expected){
-    transfer=-1;httpCode=0;authSignal=0;timeoutKind=CheckRejected;
+static NSString *fetch(NSString *ip,NSString *url,int expected,NSString *pin,NSString *limit,Transfer *out){
+    *out=(Transfer){.transfer=-1,.timeoutKind=CheckRejected};
     if(!ip||!url||[url containsString:@"\n"]||[url containsString:@"\r"]||[url containsString:@"\""])return nil;
     NSData *config=DATA(F(@"url = \"%@\"\n",url));
     if(!config||[config length]>12000)return nil;
     NSTask *task=[NSTask new];
     NSPipe *input=[NSPipe pipe],*output=[NSPipe pipe];
     [task setLaunchPath:@"/usr/bin/curl"];
-    NSMutableArray *args=[@[@"-q",@"-4",@"--silent",@"--max-time",@"5",@"--max-filesize",@"65536",
+    NSMutableArray *args=[@[@"-q",@"-4",@"--silent",@"--max-time",limit,@"--max-filesize",@"65536",
         @"--noproxy",@"*",@"--interface",ip,@"--proto",@"=https",@"-w",@"\n%{http_code}\n%{time_namelookup} %{time_connect}",@"--config",@"-"] mutableCopy];
-    NSString *peer=NSThread.currentThread.threadDictionary[bindingKey()];
-    if(peer&&[url hasPrefix:HOST]){
-        [args addObject:@"--resolve"];[args addObject:F(@"net.szu.edu.cn:443:%@",peer)];
-    }
+    if(pin){[args addObject:@"--resolve"];[args addObject:pin];}
     [task setArguments:args];
     [task setEnvironment:@{@"PATH":@"/usr/bin:/bin",@"LC_ALL":@"C"}];
     [task setStandardError:[NSFileHandle fileHandleWithNullDevice]];
     [task setStandardInput:input];[task setStandardOutput:output];
     if(![task launchAndReturnError:NULL])return nil;
     NSError *error=nil;
+    // A partial pipe write or a lost response is ambiguous. Only failures
+    // before attempting to hand curl its request can undo a reservation.
+    if(expected==200&&[url hasPrefix:HOST]&&(!active.nic[0]||!EQ(address(S(active.nic)),ip))){
+        [[input fileHandleForWriting] closeFile];[task waitUntilExit];return nil;
+    }
+    out->mayHaveSent=1;
     BOOL wrote=[[input fileHandleForWriting] writeData:config error:&error];
     [[input fileHandleForWriting] closeFile];
     // Also enforce the limit on chunked responses with no Content-Length.
@@ -91,7 +102,7 @@ static NSString *fetch(NSString *ip,NSString *url,int expected){
     }
     [reader closeFile];[task waitUntilExit];
     if(!wrote)return nil;
-    transfer=[task terminationStatus];
+    out->transfer=[task terminationStatus];
     // curl code 28 covers DNS, TCP, TLS and reads. Only unanswered
     // connections count towards an outage, never a slow DNS or HTTPS reply.
     if(used>=sizeof bytes)return nil;
@@ -102,19 +113,24 @@ static NSString *fetch(NSString *ip,NSString *url,int expected){
     double dns=0,tcp=0;char extra;
     if(sscanf(times,"%lf %lf%c",&dns,&tcp,&extra)!=2)return nil;
     used=split-1;
-    httpCode=szuHttpStatus(bytes,used);
-    if(transfer==28)timeoutKind=timeoutPhase(dns,tcp,httpCode);
-    if(transfer||!replyOK(bytes,used,expected))return nil;
+    out->httpCode=szuHttpStatus(bytes,used);
+    if(out->transfer==28)out->timeoutKind=timeoutPhase(dns,tcp,out->httpCode);
+    if(out->transfer||!replyOK(bytes,used,expected))return nil;
     return STR([NSData dataWithBytes:bytes length:used-Trailer]);
 }
 static NSString *readPage(NSString *ip,NSString *path){
-    NSString *body=path?fetch(ip,[HOST stringByAppendingString:path],200):nil;
-    authSignal=transportCode(transfer,httpCode);
+    NSString *peer=NSThread.currentThread.threadDictionary[bindingKey()];
+    NSString *pin=peer?F(@"net.szu.edu.cn:443:%@",peer):nil;
+    // A recovery can require seven portal calls and a single read-only
+    // fallback. Bound these to 20 s, leaving time for the two safety waits.
+    NSString *body=fetch(ip,[HOST stringByAppendingString:path],200,pin,recovering?@"2.5":@"5",&portalRequest);
+    authSignal=transportCode(portalRequest.transfer,portalRequest.httpCode);
     return body;
 }
 static NSDictionary *api(NSString *ip,NSString *op,NSArray *params){
-    authSignal=0;
-    NSMutableString *q=[NSMutableString stringWithFormat:@"cgi-bin/%@?callback=check&ip=%@&_=%lld",op,ip,(long long)time(NULL)*1000];
+    authSignal=0;portalRequest=(Transfer){0};
+    NSString *observed=authAddress(ip);if(!observed)return nil;
+    NSMutableString *q=[NSMutableString stringWithFormat:@"cgi-bin/%@?callback=check&ip=%@&_=%lld",op,observed,(long long)time(NULL)*1000];
     for(unsigned long i=0;i<[params count];i+=2){
         NSString *v=escaped([params objectAtIndex:i+1]);if(!v)return nil;
         [q appendFormat:@"&%@=%@",[params objectAtIndex:i],v];
@@ -136,8 +152,11 @@ static NSString *portal(NSString *ip){
     NSString *hint=capture(readPage(ip,@"index_1.html"),@"srun_portal_pc\\?ac_id=([0-9]{1,6})");
     if(!hint)return nil;
     NSString *html=readPage(ip,F(@"srun_portal_pc?ac_id=%@&theme=proyx",hint));
-    if(![html containsString:@"深圳大学"]||!EQ(capture(html,@"\\bip\\s*:\\s*\"([0-9.]+)\""),ip))return nil;
-    return capture(html,@"\\bacid\\s*:\\s*\"([0-9]{1,6})\"");
+    NSString *ac=capture(html,@"\\bacid\\s*:\\s*\"([0-9]{1,6})\"");
+    if(!ac||![html containsString:@"深圳大学"])return nil;
+    NSString *seen=capture(html,@"\\bip\\s*:\\s*\"([0-9.]+)\"");
+    if(!confirmExit(&active,UTF(ip),UTF(seen))){linkIssue=17;return nil;}
+    return ac;
 }
 #ifdef DAEMON
 #include "path.h"
@@ -145,25 +164,30 @@ static NSString *onlineUser;
 static long long onlineSince;
 static uint64_t started;
 static BOOL enoughTime(void){
-    if(scoped!=1)return NO;
-    return clock_gettime_nsec_np(CLOCK_MONOTONIC_RAW)-started<30000000000ULL;
+    return inRecoveryBudget(clock_gettime_nsec_np(CLOCK_MONOTONIC_RAW)-started);
 }
+static BOOL roomFor(unsigned ms){
+    return verificationFits(clock_gettime_nsec_np(CLOCK_MONOTONIC_RAW)-started,ms);
+}
+static BOOL requestStarted(void){return portalRequest.mayHaveSent!=0;}
 #endif
 static int probe(NSString *ip){
 #ifdef DAEMON
     onlineUser=nil;onlineSince=0;
 #endif
     authSignal=0;
-    if(!ip)return 10;
+    if(!ip)return linkIssue?linkIssue:10;
     NSMutableDictionary *cache=NSThread.currentThread.threadDictionary;
     if(!scoped&&!cache[bindingKey()]){
         NSString *peer=scopedAddress(ip);
         if(peer){cache[bindingKey()]=peer;scoped=1;}
     }
+    if(linkMode()==2&&!portal(ip))return linkIssue?linkIssue:13;
     NSDictionary *d=api(ip,@"rad_user_info",nil);
+    int transfer=portalRequest.transfer;
     // Only a read-only status request may fall back. No credential has
     // been sent and a successful scoped lookup is kept for the full tick.
-    if(!d&&scoped==1&&authSignal!=44&&(transfer==6||transfer==7||transfer==28)){
+    if(!d&&linkMode()!=2&&scoped==1&&authSignal!=44&&(transfer==6||transfer==7||transfer==28)){
         [cache removeObjectForKey:bindingKey()];scoped=-1;
         d=api(ip,@"rad_user_info",nil);
     }
@@ -171,7 +195,7 @@ static int probe(NSString *ip){
     NSString *err=textval(d,@"error"),*echo=textval(d,@"online_ip");
     if(!boundedText(err) || (GET(d,@"online_ip")&&![GET(d,@"online_ip") isKindOfClass:[NSString class]]) ||
        ([echo length]&&!boundedText(echo)))return 12;
-    int result=portalResult(UTF(err),UTF(echo),UTF(ip));
+    int result=portalResult(UTF(err),UTF(echo),UTF(authAddress(ip)));
 #ifdef DAEMON
     if(!result){
         onlineUser=textval(d,@"user_name");
@@ -182,19 +206,55 @@ static int probe(NSString *ip){
 #endif
     return result;
 }
-int checkNIC(NSString *nic){
-    NSString *ip=address(nic);int code=probe(ip);
-    if(code!=0&&code!=11)return code;
-    if(!portal(ip))return 13;
-    return EQ(address(nic),ip)?code:10;
+NSDictionary *checkLink(NSString *binding,NSString *expected){
+    NSString *nic=beginLink(binding,YES);
+    NSString *ip=nic?address(nic):nil;
+    if(!ip||(expected&&!EQ(ip,expected)))return @{@"code":NUM(linkIssue?linkIssue:10)};
+    int code=probe(ip);
+    if((code==0||code==11)&&linkMode()!=2&&!portal(ip))code=linkIssue?linkIssue:13;
+    if(!EQ(address(nic),ip))code=linkIssue?linkIssue:10;
+    if(code!=0&&code!=11)return @{@"code":NUM(code)};
+    return @{@"code":NUM(code),@"binding":formattedLink(&active)};
 }
-static int wanProbe(NSString *ip,int index){
-    NSString *page=index?fetch(ip,@"https://www.apple.com/library/test/success.html",200):
-                         fetch(ip,@"https://connectivitycheck.platform.hicloud.com/generate_204",204);
+int checkNIC(NSString *nic){
+    return (int)VAL(checkLink(selectLink(nic,networkKind(nic)),nil),@"code");
+}
+static int wanProbe(NSString *ip,int index,struct sockaddr_in *dest){
+    NSString *host=index?@"www.apple.com":@"connectivitycheck.platform.hicloud.com";
+    NSString *path=index?@"/library/test/success.html":@"/generate_204";
+    NSString *pin=nil;
+#ifdef DAEMON
+    Answer data;
+    char buf[INET_ADDRSTRLEN];
+    if(boundedLookup(UTF(host),0,&data)&&inet_ntop(AF_INET,&data.addr[0],buf,sizeof buf)){
+        struct sockaddr_in peer=webPeer(data.addr[0]);
+        if(selectedPath(ip,&peer)){
+            pin=F(@"%@:443:%s",host,buf);
+            *dest=peer;
+        }
+    }
+#else
+    (void)dest;
+#endif
+    Transfer trace;
+    NSString *page=fetch(ip,F(@"https://%@%@",host,path),index?200:204,pin,@"5",&trace);
     if(page && (!index || [page containsString:@"<body>Success</body>"]))return CheckPassed;
-    if(transfer==6)return CheckDNS;
-    if(transfer==28)return timeoutKind;
+    if(trace.transfer==6)return CheckDNS;
+    if(trace.transfer==28)return trace.timeoutKind;
     return CheckRejected;
+}
+// dispatch_apply joins both workers. No worker touches scheduler, portal,
+// credential or retry state, even when GCD runs it on the calling thread.
+static void wanPair(NSString *ip,int *first,int *second){
+    struct Result { int code; struct sockaddr_in dest; } jobs[2]={0};
+    struct Result *out=jobs;
+    dispatch_apply(2,dispatch_get_global_queue(QOS_CLASS_UTILITY,0),^(size_t i){
+        @autoreleasepool{out[i].code=wanProbe(ip,(int)i,&out[i].dest);}
+    });
+    *first=jobs[0].code;*second=jobs[1].code;
+#ifdef DAEMON
+    wanPeers[0]=jobs[0].dest;wanPeers[1]=jobs[1].dest;
+#endif
 }
 #ifndef DAEMON
 static NSString *wanText(int result){
@@ -202,18 +262,18 @@ static NSString *wanText(int result){
            result==CheckDNS?@"域名解析失败":@"响应未通过验证";
 }
 // This UI-only path has no password, keychain or service dependency.
-NSDictionary *diagnoseNIC(NSString *nic,NSString *expected){
+NSDictionary *inspectLink(NSString *binding,NSString *expected){
+    NSString *nic=beginLink(binding,YES);
     NSDictionary *changed=@{@"title":@"请刷新网卡列表",
         @"detail":@"所选接口或地址已变化，也可能有多个 IPv4 地址。本次检测结果已丢弃。"};
-    if(!expected || !EQ(address(nic),expected))return changed;
+    if(!nic || !expected || !EQ(address(nic),expected))return changed;
     int code=probe(expected);
     if(!EQ(address(nic),expected))return changed;
-    int a=wanProbe(expected,0);
-    if(!EQ(address(nic),expected))return changed;
-    int b=wanProbe(expected,1);
+    int a,b;
+    wanPair(expected,&a,&b);
     if(!EQ(address(nic),expected))return changed;
     BOOL first=a==1,second=b==1;
-    NSString *title=code==11?@"校方显示尚未登录":
+    NSString *title=code==17?@"出口不匹配，请核对连接方式":code==11?@"校方显示尚未登录":
         code!=0?(first||second?@"外网可用，认证待确认":@"暂时无法确认网络"):
         first&&second?@"校园认证和外网正常":first||second?@"网络可用，单站异常":@"认证在线，外网未通过";
     NSString *advice=code==11?@"请核对校园网登录状态。如已启用自动重连，可等待下一轮检查。":
@@ -232,20 +292,21 @@ static BOOL saveStatus(NSDictionary *d){
         annotated[@"events"]=NUM(VAL(d,@"events")|32);d=annotated;
     }
     if(![JSON(d) writeToFile:@STATUS atomically:YES]||chmod(STATUS,0644))return NO;
-    if(VAL(d,@"code")!=20){
-        NSArray *rows=appendCheck(readChecks(),d);
-        if([JSON(rows) writeToFile:@JOURNAL atomically:YES])chmod(JOURNAL,0644);
+    if(VAL(d,@"completed")==1){
+        NSArray *existing=readChecks();
+        // Keep a damaged or temporarily inaccessible journal intact.
+        if(existing&&[JSON(appendCheck(existing,d)) writeToFile:@JOURNAL atomically:YES])chmod(JOURNAL,0644);
     }
     return YES;
 }
 static NSString *loadInterface(void){
     NSData *saved=[NSData dataWithContentsOfFile:@NETFILE];
-    return saved?STR(saved):nil;
+    return saved?beginLink(STR(saved),NO):nil;
 }
 #include "scheduler.inc"
 int tick(void){
     started=clock_gettime_nsec_np(CLOCK_MONOTONIC_RAW);
-    alarm(58);
+    alarm(TickSeconds);
     return checkOnce(state());
 }
 #endif

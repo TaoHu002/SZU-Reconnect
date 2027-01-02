@@ -95,7 +95,7 @@ internal sealed class RemoteCheck {
         check.Items.Add(new Finding(confirmed?0:active||!fresh?1:2,"网络状态",
             !fresh?"待确认":confirmed?"认证及外网正常":r.Portal=="未登录"?"校园网未登录":
             !online && active?"认证待核实":synthetic?"外网 DNS 异常":r.RouteWarning?"路由需核对":active?"部分站点可用":r.Summary,
-            !fresh?"请用立即检测核对有线网卡。":confirmed?"最近一次后台检查中，校园网与两个外网站点均有响应。":
+            !fresh?"请用立即检测核对网络接口。":confirmed?"最近一次后台检查中，校园网与两个外网站点均有响应。":
             r.Portal=="未登录"?"请优先核对校园网认证和自动重试状态。":
             synthetic?"外网域名返回非公网地址，请核对 VPN 和代理的 DNS 设置。":
             r.RouteWarning?"系统路由与所选网卡不一致，请检查 VPN 和网卡选择。":r.Guidance));

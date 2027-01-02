@@ -1,5 +1,4 @@
 #pragma once
-#include <netdb.h>
 #include <fcntl.h>
 #include <poll.h>
 #include <net/if_dl.h>
@@ -18,19 +17,18 @@ static BOOL selectedPath(NSString *ip,const struct sockaddr_in *dest){
         !getsockname(fd,(struct sockaddr *)&local,&n)&&local.sin_addr.s_addr==expected.s_addr;
     close(fd);return ok;
 }
-static BOOL clearRoute(NSString *ip){
-    struct sockaddr_in r={.sin_len=sizeof r,.sin_family=AF_INET,.sin_port=htons(443)};
-    r.sin_addr.s_addr=htonl(0x01010101);
-    if(!selectedPath(ip,&r))return NO;
-    r.sin_addr.s_addr=htonl(0xdf050505);
-    return selectedPath(ip,&r);
+static struct sockaddr_in webPeer(struct in_addr address){
+    return (struct sockaddr_in){.sin_len=sizeof(struct sockaddr_in),.sin_family=AF_INET,
+                               .sin_port=htons(443),.sin_addr=address};
 }
-static BOOL publicPeer(uint32_t raw){
-    uint32_t v=ntohl(raw),a=v>>24,b=(v>>16)&255;
-    return a&&a!=10&&a!=127&&a<224&&!(a==100&&b>=64&&b<=127)&&
-        !(a==169&&b==254)&&!(a==172&&b>=16&&b<=31)&&
-        !(a==192&&(b==0||b==168||(v>>8)==0xc05863))&&
-        !(a==198&&(b==18||b==19||(v>>8)==0xc63364))&&(v>>8)!=0xcb0071;
+// Written only on the daemon's scheduler thread after both workers finish.
+// These are the actual --resolve peers used in this round, never fixed
+// third-party IPs that a split tunnel might route differently.
+static struct sockaddr_in wanPeers[2];
+static BOOL clearRoute(NSString *ip){
+    return wanPeers[0].sin_addr.s_addr&&wanPeers[1].sin_addr.s_addr&&
+        wanPeers[0].sin_addr.s_addr!=wanPeers[1].sin_addr.s_addr&&
+        selectedPath(ip,&wanPeers[0])&&selectedPath(ip,&wanPeers[1]);
 }
 static BOOL traffic(NSString *nic,uint64_t *total){
     struct ifaddrs *list=NULL;
@@ -49,23 +47,19 @@ static BOOL traffic(NSString *nic,uint64_t *total){
 // destinations, a normal path, no socket events and low interface traffic.
 static BOOL quietPath(NSString *nic,NSString *ip){
     const char *hosts[]={"www.baidu.com","www.microsoft.com"};
-    struct addrinfo hints={.ai_family=AF_INET,.ai_socktype=SOCK_STREAM};
     struct sockaddr_in dst[2]={0};
     uint64_t before=0,after=0;
     if(!traffic(nic,&before))return NO;
     NSMutableSet *seen=[NSMutableSet set];
     for(int i=0;i<2;i++){
-        struct addrinfo *list=NULL;
-        if(getaddrinfo(hosts[i],"443",&hints,&list)||!list)return NO;
-        BOOL ok=YES;
-        for(struct addrinfo *p=list;p;p=p->ai_next){
-            struct sockaddr_in *r=(struct sockaddr_in *)p->ai_addr;
-            if(!r||p->ai_addrlen!=sizeof *r||!publicPeer(r->sin_addr.s_addr)||!selectedPath(ip,r)||
-               (i&&[seen containsObject:NUM(r->sin_addr.s_addr)])){ok=NO;break;}
-            if(!i)[seen addObject:NUM(r->sin_addr.s_addr)];
-            if(p==list)dst[i]=*r;
+        Answer data;
+        if(!boundedLookup(hosts[i],0,&data))return NO;
+        for(int k=0;k<data.count;k++){
+            struct sockaddr_in r=webPeer(data.addr[k]);
+            if(!selectedPath(ip,&r)||(i&&[seen containsObject:NUM(r.sin_addr.s_addr)]))return NO;
+            if(!i)[seen addObject:NUM(r.sin_addr.s_addr)];
+            if(!k)dst[i]=r;
         }
-        freeaddrinfo(list);if(!ok)return NO;
     }
     struct pollfd fds[2]={{-1,POLLOUT,0},{-1,POLLOUT,0}};
     BOOL silent=NO;

@@ -12,6 +12,7 @@ internal static class Journal {
     internal static readonly string[] Files={Current,Previous};
     internal const int Limit=1024*1024;
     internal const int Columns=12;
+    internal const int Reservation=50; // Journal only. Not a completed tick or retry status.
     internal const string Stamp="yyyy-MM-dd HH:mm:ss";
     static readonly UTF8Encoding Utf=new UTF8Encoding(false);
     internal static string Now(){return DateTime.Now.ToString(Stamp,CultureInfo.InvariantCulture);}
@@ -97,7 +98,7 @@ internal static class Journal {
         if(parts==null || parts.Length!=Columns || parts.Any(string.IsNullOrEmpty))return false;
         if(!DateTime.TryParseExact(parts[0],Stamp,CultureInfo.InvariantCulture,DateTimeStyles.None,out at) ||
            !int.TryParse(parts[1],NumberStyles.None,CultureInfo.InvariantCulture,out code) ||
-           !RetryState.Known(code) || parts[1]!=code.ToString(CultureInfo.InvariantCulture))return false;
+           (!RetryState.Known(code) && code!=Reservation) || parts[1]!=code.ToString(CultureInfo.InvariantCulture))return false;
         var elapsed=parts[11];
         if(elapsed.Length>13 || !elapsed.EndsWith(" ms",StringComparison.Ordinal) ||
            !int.TryParse(elapsed.Substring(0,elapsed.Length-3),NumberStyles.None,CultureInfo.InvariantCulture,out ms))
@@ -109,7 +110,7 @@ internal static class Journal {
     internal static int Severity(string[] row){
         int code;
         if(row==null || row.Length!=Columns || !int.TryParse(row[1],out code))return 2;
-        if(code==19 || code==20)return 0;
+        if(code==19 || code==20 || code==Reservation)return 0;
         if(code==45)return 1;
         if(code!=0 && code!=1)return 2;
         if(row[4]!=Health.Good && row[5]!=Health.Good)return 2;

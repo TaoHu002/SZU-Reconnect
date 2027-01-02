@@ -113,12 +113,22 @@ static inline BOOL validState(NSDictionary *d);
 static inline NSData *resetState(NSDictionary *prior,BOOL same);
 #include "guard.h"
 static inline BOOL validState(NSDictionary *d){
-    if(!validGuard(d))return NO;
+    if(![d isKindOfClass:[NSDictionary class]])return NO;
     NSString *keys[]={@"attempts",@"last",@"time",@"code",@"stage",@"retryAt",
                       @"healthy",@"a",@"b",@"hold"};
     BOOL modern=NO;
     for(int k=4;k<10;k++)if(GET(d,keys[k]))modern=YES;
     for(int k=0;k<(modern?10:4);k++)if(!integerField(d,keys[k]))return NO;
+    // Validate every outer numeric field before nested checks read it.
+    if(!validGuard(d))return NO;
+    NSString *metadata[]={@"version",@"events",@"guardReason",@"completed"};
+    const int maximum[]={999999,63,GuardUnsent,1};
+    for(int i=0;i<4;i++){
+        NSString *key=metadata[i];
+        if(GET(d,key)&&(!integerField(d,key)||VAL(d,key)<0||VAL(d,key)>maximum[i]))return NO;
+    }
+    if(GET(d,@"link")&&(!integerField(d,@"link")||VAL(d,@"link")<0||VAL(d,@"link")>2))return NO;
+    if(VAL(d,@"version")>=160&&!GET(d,@"guard"))return NO;
     long long tries=VAL(d,@"attempts"),last=VAL(d,@"last"),stamp=VAL(d,@"time"),code=VAL(d,@"code");
     long long stage=VAL(d,@"stage"),healthy=VAL(d,@"healthy"),hold=VAL(d,@"hold");
     long long a=VAL(d,@"a"),b=VAL(d,@"b");
@@ -141,7 +151,7 @@ static inline BOOL validState(NSDictionary *d){
         case 44:return modern&&hold==44;
         case 45:return modern&&stage>0;
         case 40:case 41:case 42:return modern;
-        case 10:case 12:case 13:case 14:case 24:return YES;
+        case 10:case 12:case 13:case 14:case 15:case 16:case 17:case 24:return YES;
         default:return NO;
     }
 }
@@ -166,9 +176,14 @@ static inline NSData *resetState(NSDictionary *prior,BOOL same){
 }
 static inline NSData *initialState(void){return resetState(nil,NO);}
 NSArray *interfaces(void);
+int networkKind(NSString *nic);
+NSString *selectLink(NSString *nic,int mode);
+NSString *wirelessLabel(NSString *binding);
+BOOL verifyLinkSelection(NSString *binding,NSString *nic,NSString *ip);
+NSDictionary *checkLink(NSString *binding,NSString *expected);
+NSDictionary *inspectLink(NSString *binding,NSString *expected);
 NSString *address(NSString *nic);
 int checkNIC(NSString *nic);
-NSDictionary *diagnoseNIC(NSString *nic,NSString *expected);
 int tick(void);
 NSDictionary *secrets(void);
 int control(int argc,char **argv);

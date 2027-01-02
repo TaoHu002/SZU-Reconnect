@@ -1,0 +1,30 @@
+name: Verify Windows offline
+on:
+  workflow_dispatch:
+  push:
+    paths:
+      - 'windows/**'
+      - 'tests/timeline.csv'
+      - 'tests/network.csv'
+      - '.github/workflows/windows-offline.yml'
+  pull_request:
+    paths:
+      - 'windows/**'
+      - 'tests/timeline.csv'
+      - 'tests/network.csv'
+permissions:
+  contents: read
+jobs:
+  offline:
+    runs-on: windows-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - name: Compile and test isolated state transitions
+        shell: cmd
+        run: windows\build.cmd
+      - name: Verify simulated dashboard and settings
+        shell: cmd
+        run: windows\tests\preview.cmd

@@ -9,7 +9,7 @@ using System.Text;
 // and disposable files owned by this test process.
 internal partial class SelfTest {
     static int tests;
-    static void Assert(bool condition,string message){
+    internal static void Assert(bool condition,string message){
         if(!condition)throw new Exception(message);
         tests++;
     }
@@ -230,10 +230,38 @@ internal partial class SelfTest {
         foreach(int code in new[]{19,20,30,31})
             Assert(!Upgrade.Completed(row(code),null,stamp+"|"+code+"|1|1234",code),"not complete "+code);
     }
+    // The Mac test consumes exactly these rows, with its own journal decoder.
+    static void CommonTimeline(){
+        string file=File.Exists("tests/timeline.csv")?"tests/timeline.csv":"../tests/timeline.csv";
+        DateTime day=new DateTime(2026,12,31,12,0,0);
+        int cases=0;
+        foreach(string line in File.ReadLines(file)){
+            if(line.StartsWith("#"))continue;
+            int[] v=line.Split(',').Select(x=>int.Parse(x)).ToArray();
+            Assert(v.Length==9,"timeline columns");
+            var rows=new System.Collections.Generic.List<Reading>();
+            for(int i=0;i<6;i+=2){
+                int code=v[i+1];var h=new Health();
+                if(code==0||code==1||code==40||code==43){
+                    h.Portal="在线";h.A=code==40?Health.Timeout:Health.Good;
+                    h.B=code==43?Health.Timeout:h.A;
+                }
+                rows.Insert(0,new Reading(Journal.Line(h,code,day.AddSeconds(v[i]).ToString(Journal.Stamp),5).Split((char)9)));
+            }
+            var o=new Outages(rows,day,day.AddHours(1));
+            Assert(o.Events.Count==v[6]&&o.Seconds==v[7]&&o.Logins==v[8],"shared timeline "+line);
+            cases++;
+        }
+        Assert(cases>=16,"all shared cases");
+        var marker=Journal.Line(new Health(),Journal.Reservation,day.ToString(Journal.Stamp),1).Split((char)9);
+        Assert(Journal.Valid(marker)&&!RetryState.Known(Journal.Reservation),"reservation journal only");
+        var activity=new Activity(new[]{new Reading(marker)},day.AddMinutes(1));
+        Assert(activity.Count==0 && activity.Today.Events.Count==0,"intermediate row excluded");
+    }
     public static int Main(){
         try{
             Protocol();Adapters();Cycles();Changes();Limits();Severity();Log();Upgrades();
-            StatusFiles();Sources();ViewsAndPrivacy();OverviewCases();RemoteCases();RecoveryScenarios();TransportScenarios();OutageScenarios();GuardCases();
+            StatusFiles();Sources();ViewsAndPrivacy();OverviewCases();RemoteCases();RecoveryScenarios();TransportScenarios();OutageScenarios();GuardCases();MaintenanceTests.Run();CommonTimeline();NetworkTests();
             Console.WriteLine("Offline checks passed: "+tests);return 0;
         }catch(Exception e){
             Console.Error.WriteLine(e);return 1;
