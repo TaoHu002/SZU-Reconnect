@@ -43,12 +43,14 @@
 3. 检查左侧后台版本和最近检查时间。若钥匙串拒绝访问，程序尝试还原旧版，请在现场确认。因本地签名变化，部分电脑可能仍需用旧版移除任务后重新配置。
 4. 在 **连接概览** 可以单独开启或关闭保护性重登，需管理员授权。在 **连接设置** 中填写账号密码时，开关随配置一并保存。开启后，注销本机可能中断远程控制、VPN 或下载，失败时可能需要现场恢复。
 
-![旧版 Mac 设置与后台状态参考，使用模拟数据](docs/preview.png)
+[查看 Mac 连接概览](docs/preview.png)
+
+![Mac 接入方式与后台状态，模拟数据](docs/settings.png)
 
 ## 安装
 
-1. 使用 Mac 运行源码包的 `bash package-dmg.command` 构建磁盘映像。支持 macOS 13 或更高版本，适用于 Apple 芯片和 Intel Mac。
-2. 可以在下载目录运行 `shasum -a 256 SZU-Reconnect-macOS-1.7.0.dmg`，记录本次构建的校验值。
+1. 下载 [SZU-Reconnect-macOS-1.7.0.dmg](https://github.com/TaoHu002/SZU-Reconnect/releases/download/v1.7.0/SZU-Reconnect-macOS-1.7.0.dmg)。支持 macOS 13 或更高版本，适用于 Apple 芯片和 Intel Mac。
+2. 可以在下载目录运行 `shasum -a 256 SZU-Reconnect-macOS-1.7.0.dmg`，与 [SHA256SUMS.txt](https://github.com/TaoHu002/SZU-Reconnect/releases/download/v1.7.0/SHA256SUMS.txt) 中同名文件的校验值核对。
 3. 双击 DMG，将 **SZU Reconnect** 拖入 **Applications（应用程序）**。推出磁盘映像，从“应用程序”中启动。不要从磁盘映像中直接配置后台任务。
 
 应用使用 ad hoc 本地签名，未经 Apple Developer ID 签名或公证。启用后台任务需要管理员授权。如系统无法验证开发者，请先停止安装并核对来源。不要关闭系统安全功能。可参考 [Apple 的应用安全说明](https://support.apple.com/zh-cn/102445)，也可以审阅源码后自行构建。
